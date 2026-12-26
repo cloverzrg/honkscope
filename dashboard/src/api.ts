@@ -41,6 +41,7 @@ export interface Traffic extends Span {
   Recent: Values
   RecentAt: number
   Trend: Point[]
+  SelectedTrend: Point[] | null
   Outbounds: Row[]
   Devices: Row[]
   Targets: Row[]
@@ -88,23 +89,73 @@ export interface History {
   Archives: Archive[]
   Gaps: Archive[]
 }
+export type Field = 'out' | 'device' | 'target' | 'domain' | 'keyword'
+export type Term = { field: Field; value: string; exclude: boolean }
+export type Tab = 'traffic' | 'paths' | 'calendar'
+export type Metric = 'down' | 'up' | 'total'
 export type Filters = {
-  out: string
-  device: string
-  target: string
+  terms: Term[]
+  group: boolean
+  expand: string
   devicePage: string
   targetPage: string
   sort: 'down' | 'up'
 }
+export interface FlowPath {
+  Device: string
+  Out: string
+  Target: string
+  Down: number
+  Up: number
+}
+export interface FlowMap extends Span {
+  Paths: FlowPath[]
+  DeviceIPs: Record<string, string>
+  Selected: Values
+  FlowStats: Coverage
+}
+export interface Day {
+  At: number
+  Until: number
+  Down: number
+  Up: number
+  Samples: number
+  Partial: number
+  Expected: number
+}
+export type CalendarData = { Filtered: boolean; Days: Day[] }
 export type Range = number | { from: number; to: number }
 export const empty: Filters = {
-  out: '',
-  device: '',
-  target: '',
+  terms: [],
+  group: false,
+  expand: '',
   devicePage: '0',
   targetPage: '0',
   sort: 'down',
 }
+
+export function filterParams(filters: Filters) {
+  const { terms, group, ...paging } = filters
+  const params = new URLSearchParams({ ...paging, group: group ? 'domain' : 'host' })
+  for (const { field, value, exclude } of terms) {
+    const key = exclude ? 'exclude' + field[0].toUpperCase() + field.slice(1) : field
+    params.append(key, value)
+  }
+  return params
+}
+
+export function toggleTerm(terms: Term[], next: Term) {
+  const other = terms.filter((t) => t.field !== next.field || t.value !== next.value)
+  if (terms.some((t) => t.field === next.field && t.value === next.value && t.exclude === next.exclude))
+    return other
+  return [...other, next]
+}
+
+export function outLabel(filters: Filters) {
+  const outs = filters.terms.filter((t) => t.field === 'out')
+  return outs.length === 0 ? '全部出站' : outs.length === 1 && !outs[0].exclude ? outs[0].value : '所选出站'
+}
+
 export const jobNames: Record<string, string> = {
   out: '出站计数',
   flows: '活动连接',

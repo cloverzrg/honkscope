@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/cloverzrg/honkscope/internal/honk"
 )
@@ -93,12 +94,40 @@ func BenchmarkQuarter(b *testing.B) {
 	if err = s.sql.QueryRow("SELECT page_count*page_size FROM pragma_page_count,pragma_page_size").Scan(&bytes); err != nil {
 		b.Fatal(err)
 	}
-	b.ResetTimer()
-	for b.Loop() {
-		r, e := s.Traffic(b.Context(), base, Query{From: base - SummaryTTL, To: base})
-		if e != nil || r.Total.Down != SummaryTTL/5*4*102400 || r.DeviceCount != 6 {
-			b.Fatal(e, r.Total, r.DeviceCount)
+	q := Query{From: base - SummaryTTL, To: base}
+	b.Run("traffic", func(b *testing.B) {
+		for b.Loop() {
+			r, e := s.Traffic(b.Context(), base, q)
+			if e != nil || r.Total.Down != SummaryTTL/5*4*102400 || r.DeviceCount != 6 {
+				b.Fatal(e, r.Total, r.DeviceCount)
+			}
 		}
-	}
-	b.ReportMetric(float64(bytes)/1048576, "MiB/db")
+		b.ReportMetric(float64(bytes)/1048576, "MiB/db")
+	})
+	q.Filters = Filters{Group: true, Include: Terms{Device: []string{"192.0.2.0", "192.0.2.1"}}, Exclude: Terms{Out: []string{"out-1"}}}
+	want := SummaryTTL / 5 * 3 * 102400
+	b.Run("filtered", func(b *testing.B) {
+		for b.Loop() {
+			r, e := s.Traffic(b.Context(), base, q)
+			if e != nil || r.Selected.Down != want {
+				b.Fatal(e, r.Selected)
+			}
+		}
+	})
+	b.Run("paths", func(b *testing.B) {
+		for b.Loop() {
+			r, e := s.Paths(b.Context(), base, q, "total")
+			if e != nil || r.Selected.Down != want || len(r.Paths) != 3 {
+				b.Fatal(e, r)
+			}
+		}
+	})
+	b.Run("calendar", func(b *testing.B) {
+		for b.Loop() {
+			r, e := s.Calendar(b.Context(), base, time.UTC, q.Filters)
+			if e != nil || r.Days[0].Down != 86400/5*3*102400 {
+				b.Fatal(e, r.Days[0])
+			}
+		}
+	})
 }

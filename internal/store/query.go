@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"time"
 
@@ -10,6 +11,8 @@ import (
 )
 
 type Query struct {
+	Expand                    string
+	Filters                   Filters
 	From, To                  int64
 	Out, Device, Target, Sort string
 	DevicePage, TargetPage    int
@@ -51,7 +54,7 @@ type Traffic struct {
 	Total, Sample, Selected, Gap, Recent honk.Values
 	OutStats, FlowStats                  Coverage
 	RecentAt                             int64
-	Trend                                []Point
+	Trend, SelectedTrend                 []Point
 	Outbounds, Devices, Targets          []Row
 	DeviceCount, TargetCount             int
 	DevicePage, TargetPage               int
@@ -101,8 +104,24 @@ func coverage(db *gorm.DB, w Window, kind string) (Coverage, error) {
 
 const sum = `SUM(d) AS down,SUM(u) AS up,SUM(n) AS connections,SUM(e) AS errors`
 
+// Use the same bound predicates in the out trend, latest reading and gap sum.
+func (f Filters) outboundSQL() any {
+	include, exclude := f.Include.Out, f.Exclude.Out
+	switch {
+	case len(include) > 0 && len(exclude) > 0:
+		return gorm.Expr("outbound IN ? AND outbound NOT IN ?", include, exclude)
+	case len(include) > 0:
+		return gorm.Expr("outbound IN ?", include)
+	case len(exclude) > 0:
+		return gorm.Expr("outbound NOT IN ?", exclude)
+	default:
+		return gorm.Expr("1")
+	}
+}
+
 func (s *Store) Traffic(ctx context.Context, now int64, q Query) (Traffic, error) {
 	w := window(now, q, true)
+	f := q.filters()
 	r := Traffic{Window: w, Outbounds: []Row{}}
 	db := s.db.WithContext(ctx)
 	err := db.Transaction(func(db *gorm.DB) error {
@@ -117,75 +136,42 @@ func (s *Store) Traffic(ctx context.Context, now int64, q Query) (Traffic, error
    WHERE m.kind='out' AND res=? AND ts>=? AND ts<? GROUP BY s.outbound`, w.Resolution, w.From, w.To).Scan(&r.Outbounds).Error; err != nil {
 			return err
 		}
+		r.Outbounds = slices.DeleteFunc(r.Outbounds, func(row Row) bool { return !f.outbound(row.Name) })
 		for _, row := range r.Outbounds {
-			if q.Out == "" || row.Name == q.Out {
-				r.Total = plus(r.Total, row.Values)
-			}
+			r.Total = plus(r.Total, row.Values)
 		}
 		rank(r.Outbounds, q.Sort)
 		var trend []Point
 		// Aggregate pulses independently so multiple outbounds never inflate coverage.
 		if err = db.Raw(`WITH data AS (
     SELECT ts,`+sum+` FROM metric m JOIN series s ON s.id=m.sid
-    WHERE m.kind='out' AND res=? AND ts>=? AND ts<? AND (?='' OR s.outbound=?) GROUP BY ts
+    WHERE m.kind='out' AND res=? AND ts>=? AND ts<? AND ? GROUP BY ts
    ) SELECT (p.ts/?)*? AS 'at', SUM(samples) samples, SUM(partial) partial,
     SUM(IFNULL(down,0)) down, SUM(IFNULL(up,0)) up, SUM(IFNULL(connections,0)) connections, SUM(IFNULL(errors,0)) errors
     FROM pulse p LEFT JOIN data ON p.ts=data.ts
     WHERE p.kind='out' AND res=? AND p.ts>=? AND p.ts<? GROUP BY p.ts/?`,
-			w.Resolution, w.From, w.To, q.Out, q.Out, w.Step, w.Step, w.Resolution, w.From, w.To, w.Step).Scan(&trend).Error; err != nil {
+			w.Resolution, w.From, w.To, f.outboundSQL(), w.Step, w.Step, w.Resolution, w.From, w.To, w.Step).Scan(&trend).Error; err != nil {
 			return err
 		}
 		r.Trend = points(w, trend)
-		var recent Point
-		if err = db.Raw(`SELECT p.ts+5 AS 'at',SUM(IFNULL(m.d,0)) down, SUM(IFNULL(m.u,0)) up
+		if w.Resolution == 5 {
+			var recent Point
+			if err = db.Raw(`SELECT p.ts+5 AS 'at',SUM(IFNULL(m.d,0)) down, SUM(IFNULL(m.u,0)) up
   FROM pulse p LEFT JOIN metric m ON m.kind='out' AND m.res=5 AND m.ts=p.ts
-    AND (?='' OR m.sid IN (SELECT id FROM series WHERE kind='out' AND outbound=?))
+    AND m.sid IN (SELECT id FROM series WHERE kind='out' AND ?)
   WHERE p.kind='out' AND p.res=5 AND p.ts>=? AND p.ts<? GROUP BY p.ts ORDER BY p.ts DESC LIMIT 1`,
-			q.Out, q.Out, max(w.From, w.To-15), w.To).Scan(&recent).Error; err != nil {
-			return err
-		}
-		r.RecentAt = recent.At
-		r.Recent = recent.Values
-		if err = db.Raw(`SELECT `+sum+` FROM gaps WHERE kind='out' AND start>=? AND end<=? AND (?='' OR outbound=?)`, w.From, w.To, q.Out, q.Out).Scan(&r.Gap).Error; err != nil {
-			return err
-		}
-		// Collapse repeated buckets before doing dimension lookups for long queries.
-		rows, err := db.Raw(`SELECT outbound,device,target,ip,down,up FROM
-  (SELECT sid,ip,SUM(d) down,SUM(u) up,MAX(ts) latest FROM metric
-   WHERE kind='flows' AND res=? AND ts>=? AND ts<? GROUP BY sid) agg
-   JOIN series s ON s.id=agg.sid WHERE (?='' OR s.outbound=?) ORDER BY latest`,
-			w.Resolution, w.From, w.To, q.Out, q.Out).Rows()
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		devices, targets := map[string]Row{}, map[string]Row{}
-		for rows.Next() {
-			var out, dev, target, ip string
-			var v honk.Values
-			if err = rows.Scan(&out, &dev, &target, &ip, &v.Down, &v.Up); err != nil {
+				f.outboundSQL(), max(w.From, w.To-15), w.To).Scan(&recent).Error; err != nil {
 				return err
 			}
-			r.Sample = plus(r.Sample, v)
-			matchDevice := q.Device == "" || q.Device == dev
-			matchTarget := q.Target == "" || q.Target == target
-			if matchDevice && matchTarget {
-				r.Selected = plus(r.Selected, v)
-			}
-			if matchTarget {
-				devices[dev] = Row{Name: dev, IP: ip, Values: plus(devices[dev].Values, v)}
-			}
-			if matchDevice {
-				targets[target] = Row{Name: target, Values: plus(targets[target].Values, v)}
-			}
+			r.RecentAt = recent.At
+			r.Recent = recent.Values
 		}
-		if err = rows.Err(); err != nil {
+		if err = db.Raw(`SELECT `+sum+` FROM gaps WHERE kind='out' AND start>=? AND end<=? AND ?`, w.From, w.To, f.outboundSQL()).Scan(&r.Gap).Error; err != nil {
 			return err
 		}
-		r.Devices, r.DevicePage = ranked(devices, q.Sort, q.DevicePage)
-		r.Targets, r.TargetPage = ranked(targets, q.Sort, q.TargetPage)
-		r.DeviceCount = len(devices)
-		r.TargetCount = len(targets)
+		if err = r.rankings(db, q, f); err != nil {
+			return err
+		}
 		expected := (w.To - w.From) / 5
 		r.Comparable = expected > 0 && r.OutStats.Samples == expected && r.FlowStats.Samples == expected &&
 			r.OutStats.Partial+r.FlowStats.Partial == 0 && r.Total.Down >= r.Sample.Down && r.Total.Up >= r.Sample.Up
@@ -220,12 +206,13 @@ func (s *Store) Breakdown(ctx context.Context, now int64, q Query, kind string) 
 		return Breakdown{}, err
 	}
 	r := Breakdown{Window: w, Coverage: info, Rows: []Row{}}
-	if kind == "dns" {
-		q.Out = ""
+	outSQL := any(gorm.Expr("1"))
+	if kind == "rules" {
+		outSQL = q.filters().outboundSQL()
 	}
 	err = db.Raw(`SELECT s.label name,s.version version,s.outbound AS 'out',s.target id,`+sum+` FROM metric m JOIN series s ON s.id=m.sid
-   WHERE m.kind=? AND res=60 AND ts>=? AND ts<? AND (?='' OR s.outbound=?) GROUP BY m.sid ORDER BY connections DESC,s.label`,
-		kind, w.From, w.To, q.Out, q.Out).Scan(&r.Rows).Error
+   WHERE m.kind=? AND res=60 AND ts>=? AND ts<? AND ? GROUP BY m.sid ORDER BY connections DESC,s.label`,
+		kind, w.From, w.To, outSQL).Scan(&r.Rows).Error
 	if kind == "rules" {
 		rank(r.Rows, q.Sort)
 	}
@@ -247,26 +234,40 @@ type History struct {
 	Archives, Gaps []Archive
 }
 
-func (s *Store) History(ctx context.Context, now int64, loc *time.Location) (History, error) {
-	db := s.db.WithContext(ctx)
-	h := History{Hourly: []Period{}, Daily: []Period{}, Archives: []Archive{}, Gaps: []Archive{}}
-	from := now - SummaryTTL
-	if err := db.Raw(`SELECT ts AS 'at',d down,u up,n connections,1 hours FROM hours WHERE ts>=? ORDER BY ts DESC`, from).Scan(&h.Hourly).Error; err != nil {
-		return h, err
-	}
-	for _, p := range h.Hourly {
+func hourly(db *gorm.DB, from int64) ([]Period, error) {
+	rows := []Period{}
+	err := db.Raw(`SELECT ts AS 'at',d down,u up,n connections,1 hours FROM hours WHERE ts>=? ORDER BY ts DESC`, from).Scan(&rows).Error
+	return rows, err
+}
+
+func daily(hours []Period, loc *time.Location) []Period {
+	days := []Period{}
+	for _, p := range hours {
 		t := time.Unix(p.At, 0).In(loc)
 		day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc).Unix()
-		if len(h.Daily) == 0 || h.Daily[len(h.Daily)-1].At != day {
-			h.Daily = append(h.Daily, Period{At: day})
+		if len(days) == 0 || days[len(days)-1].At != day {
+			days = append(days, Period{At: day})
 		}
-		cur := &h.Daily[len(h.Daily)-1]
+		cur := &days[len(days)-1]
 		cur.Values = plus(cur.Values, p.Values)
 		cur.Hours++
 	}
+	return days
+}
+
+func (s *Store) History(ctx context.Context, now int64, loc *time.Location) (History, error) {
+	db := s.db.WithContext(ctx)
+	h := History{Archives: []Archive{}, Gaps: []Archive{}}
+	from := now - SummaryTTL
+	var err error
+	h.Hourly, err = hourly(db, from)
+	if err != nil {
+		return h, err
+	}
+	h.Daily = daily(h.Hourly, loc)
 	if err := db.Raw(`SELECT ts AS 'at',epoch,outbound AS 'out',d down,u up,n connections,e errors FROM archive WHERE ts>=? ORDER BY ts DESC,d DESC`, from).Scan(&h.Archives).Error; err != nil {
 		return h, err
 	}
-	err := db.Raw(`SELECT end AS 'at',start,kind,outbound AS 'out',d down,u up,n connections,e errors FROM gaps WHERE end>=? ORDER BY end DESC,d DESC LIMIT 500`, from).Scan(&h.Gaps).Error
+	err = db.Raw(`SELECT end AS 'at',start,kind,outbound AS 'out',d down,u up,n connections,e errors FROM gaps WHERE end>=? ORDER BY end DESC,d DESC LIMIT 500`, from).Scan(&h.Gaps).Error
 	return h, err
 }

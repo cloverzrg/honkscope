@@ -51,7 +51,11 @@ export default function Chart({
   compact?: boolean
 }) {
   const [hover, setHover] = useState<number | null>(null)
-  const rows = r.Trend
+  const [compare, setCompare] = useState(false)
+  const selectable = compact && r.SelectedTrend !== null
+  const sampled = selectable && !compare
+  const rows = sampled && r.SelectedTrend ? r.SelectedTrend : r.Trend
+  const source = sampled ? '命中采样' : '出站'
   const max = ceiling(Math.max(1, ...rows.flatMap((p) => keys.map((k) => rate(p, k)))))
   const valid = segments(rows)
   const x = (i: number) => (rows.length === 1 ? 500 : (i / (rows.length - 1)) * 1000)
@@ -67,12 +71,24 @@ export default function Chart({
         ? date(t, label).slice(5)
         : date(t, label)
   const canZoom = rows.length > 1
+  const heading = selectable ? (
+    <div className="seg trend-source">
+      <button className={sampled ? 'on' : ''} onClick={() => setCompare(false)}>
+        命中采样
+      </button>
+      <button className={!sampled ? 'on' : ''} onClick={() => setCompare(true)}>
+        出站计数
+      </button>
+    </div>
+  ) : (
+    <h2>{rows.length === 1 ? '区间流量' : '流量趋势'}</h2>
+  )
   if (rows.length === 1 && valid.length) {
     const p = rows[0]
     return (
       <section className="card chart">
         <div className="heading">
-          <h2>区间流量</h2>
+          {heading}
           <span className="subtle">
             {date(p.At, 'hms')} — {date(p.Until, 'hms')}
           </span>
@@ -105,7 +121,7 @@ export default function Chart({
     <section className={`card chart ${compact ? 'compact' : ''}`}>
       <div className="heading">
         <div className="flex items-center gap-3">
-          <h2>流量趋势</h2>
+          {heading}
           <span className="subtle">{duration(r.Step)} / 点</span>
         </div>
         <div className="legend">
@@ -122,7 +138,7 @@ export default function Chart({
       {!valid.length ? (
         <div className="blank graph-empty">
           <ChartNoAxesCombined size={30} />
-          此时段暂无出站采样
+          此时段缺少{sampled ? '连接' : '出站'}采样
         </div>
       ) : (
         <div className="plot">
@@ -135,7 +151,7 @@ export default function Chart({
             className="graph"
             viewBox="0 0 1000 200"
             preserveAspectRatio="none"
-            aria-label="出站上传和下载速率"
+            aria-label={source + '上传和下载速率'}
           >
             <defs>
               {keys.map((k) => (

@@ -2,6 +2,8 @@ package handler
 
 import (
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -54,19 +56,59 @@ func New(s *store.Store, cfg Config) http.Handler {
 		h, err := s.History(c.Request.Context(), time.Now().Unix(), cfg.Location)
 		respond(c, h, err)
 	})
-	for _, kind := range []string{"traffic", "rules", "dns"} {
+	api.GET("/options", func(c *gin.Context) {
+		field, search := c.Query("field"), c.Query("search")
+		if !slices.Contains([]string{"out", "device", "target", "domain"}, field) || (search != "" && !validTerm(search)) {
+			fail(c, 400, "无效的筛选选项")
+			return
+		}
+		d, err := s.Options(c.Request.Context(), field, search)
+		respond(c, d, err)
+	})
+	for _, kind := range []string{"traffic", "paths", "calendar", "rules", "dns"} {
 		api.GET("/"+kind, func(c *gin.Context) {
 			now := time.Now().Unix()
+			params, parseErr := url.ParseQuery(c.Request.URL.RawQuery)
+			filters, ok := parseFilters(params)
+			if parseErr != nil || !ok || !slices.Contains([]string{"", "down", "up"}, params.Get("sort")) {
+				fail(c, 400, "筛选条件无效，最多支持 64 项")
+				return
+			}
+			if kind == "calendar" {
+				d, err := s.Calendar(c.Request.Context(), now, cfg.Location, filters)
+				respond(c, d, err)
+				return
+			}
 			to, err := strconv.ParseInt(c.DefaultQuery("to", strconv.FormatInt(now, 10)), 10, 64)
 			from, err2 := strconv.ParseInt(c.DefaultQuery("from", strconv.FormatInt(now-3600, 10)), 10, 64)
 			if err != nil || err2 != nil || from >= to || from < now-store.SummaryTTL-120 || to > now+60 || from >= now/5*5 {
 				fail(c, 400, "请选择最近 90 天内的有效时段")
 				return
 			}
-			q := store.Query{From: from, To: to, Out: c.Query("out"), Device: c.Query("device"), Target: c.Query("target"), Sort: c.Query("sort")}
+			q := store.Query{From: from, To: to, Filters: filters, Sort: c.Query("sort")}
+			if kind == "paths" {
+				metric := c.DefaultQuery("metric", "total")
+				if !slices.Contains([]string{"total", "down", "up"}, metric) {
+					fail(c, 400, "无效的流量指标")
+					return
+				}
+				d, err := s.Paths(c.Request.Context(), now, q, metric)
+				respond(c, d, err)
+				return
+			}
 			if kind == "traffic" {
-				q.DevicePage, _ = strconv.Atoi(c.Query("devicePage"))
-				q.TargetPage, _ = strconv.Atoi(c.Query("targetPage"))
+				q.Expand = c.Query("expand")
+				if q.Expand != "" && (!filters.Group || !validTerm(q.Expand)) {
+					fail(c, 400, "无效的主域名")
+					return
+				}
+				var devOK, targetOK bool
+				q.DevicePage, devOK = pageNumber(c.Query("devicePage"))
+				q.TargetPage, targetOK = pageNumber(c.Query("targetPage"))
+				if !devOK || !targetOK {
+					fail(c, 400, "无效的页码")
+					return
+				}
 				d, e := s.Traffic(c.Request.Context(), now, q)
 				respond(c, d, e)
 				return

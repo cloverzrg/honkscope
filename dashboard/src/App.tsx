@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   AlertCircle,
   ArrowRight,
   ArrowLeft,
   CalendarDays,
+  GitFork,
   CircleUserRound,
   Clock3,
   ChartNoAxesCombined,
@@ -25,6 +26,13 @@ import {
   changeZone,
   date,
   empty,
+  filterParams,
+  toggleTerm,
+  type Tab,
+  type Metric,
+  type CalendarData,
+  type FlowMap,
+  type Field,
   jobNames,
   parseLocal,
   Unauthorized,
@@ -37,7 +45,10 @@ import {
   type Status,
   type Traffic,
 } from './api'
-import TrafficView, { FiltersBar } from './Traffic'
+import TrafficView from './Traffic'
+import FiltersBar from './Filters'
+import FlowDiagram from './FlowDiagram'
+import CalendarView from './CalendarView'
 import { Collection, Report, Usage } from './Reports'
 
 const pages = [
@@ -214,19 +225,32 @@ function TimePicker({
   )
 }
 
-type Data = { key: string; status: Status; traffic?: Traffic; report?: Breakdown; history?: History }
-function useData(page: Page, range: Range, filters: Filters, exit: () => void) {
+type Data = {
+  key: string
+  status: Status
+  traffic?: Traffic
+  paths?: FlowMap
+  calendar?: CalendarData
+  report?: Breakdown
+  history?: History
+}
+const tabs = [
+  ['traffic', '趋势与排行', ChartNoAxesCombined],
+  ['paths', '桑基流向图', GitFork],
+  ['calendar', '流量日历', CalendarDays],
+] as const
+function useData(page: Page, range: Range, filters: Filters, tab: Tab, metric: Metric, exit: () => void) {
   const [n, refresh] = useState(0)
   const [data, setData] = useState<Data>()
   const [error, setError] = useState('')
-  const key = JSON.stringify([page, range, filters])
+  const key = JSON.stringify([page, range, filters, tab, metric])
   useEffect(() => {
     const ctrl = new AbortController()
     const get = <T,>(path: string) => api<T>(path, undefined, ctrl.signal)
     let timer = 0
     const fixed = typeof range !== 'number'
     const delay =
-      page === 'history'
+      page === 'history' || tab === 'calendar'
         ? 60000
         : page === 'status'
           ? 5000
@@ -242,9 +266,18 @@ function useData(page: Page, range: Range, filters: Filters, exit: () => void) {
         const status = await get<Status>('status')
         const result: Data = { status, key }
         const { from, to } = bounds(range, status.now)
-        const params = new URLSearchParams({ ...filters, from: String(from), to: String(to) })
-        if (page === 'overview' || page === 'analysis')
-          result.traffic = await get<Traffic>('traffic?' + params)
+        const params = filterParams(filters)
+        if (tab !== 'calendar') {
+          params.set('from', String(from))
+          params.set('to', String(to))
+        }
+        if (page === 'overview' || page === 'analysis') {
+          if (tab === 'calendar') result.calendar = await get<CalendarData>('calendar?' + params)
+          else if (tab === 'paths') {
+            params.set('metric', metric)
+            result.paths = await get<FlowMap>('paths?' + params)
+          } else result.traffic = await get<Traffic>('traffic?' + params)
+        }
         if (page === 'history') result.history = await get<History>('history')
         if (page === 'dns' || page === 'rules') result.report = await get<Breakdown>(page + '?' + params)
         if (!ctrl.signal.aborted) {
@@ -266,7 +299,7 @@ function useData(page: Page, range: Range, filters: Filters, exit: () => void) {
       ctrl.abort()
       clearTimeout(timer)
     }
-  }, [page, range, filters, key, n, exit])
+  }, [page, range, filters, tab, metric, key, n, exit])
   return {
     view: data?.key === key ? data : undefined,
     status: data?.status,
@@ -280,9 +313,23 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
   const [menu, setMenu] = useState(false)
   const [dark, setDark] = useState(document.documentElement.classList.contains('dark'))
   const [range, setRange] = useState<Range>(3600)
-  const [past, setPast] = useState<Range[]>([])
+  const [past, setPast] = useState<{ range: Range; tab: Tab }[]>([])
+  const [tab, setTab] = useState<Tab>('traffic')
+  const [metric, setMetric] = useState<Metric>('total')
+  const [outFirst, setOutFirst] = useState(true)
+  const [calendarScroll, setCalendarScroll] = useState(0)
+  const resume = useRef(false)
+  const current = page === 'analysis' ? tab : 'traffic'
   const [filters, setFilters] = useState(empty)
-  const { view, status, error, reload } = useData(page, range, filters, exit)
+  const [ruleFilters, setRuleFilters] = useState(empty)
+  const applied = page === 'rules' ? ruleFilters : page === 'dns' ? empty : filters
+  const { view, status, error, reload } = useData(page, range, applied, current, metric, exit)
+  useEffect(() => {
+    if (view?.calendar && resume.current) {
+      window.scrollTo(0, calendarScroll)
+      resume.current = false
+    }
+  }, [view, calendarScroll])
   useEffect(() => {
     const hash = () => {
       changePage(currentPage())
@@ -296,27 +343,52 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
     location.hash = next
     setMenu(false)
   }
-  const analyze = () => go('analysis')
+  const analyze = () => {
+    setTab('traffic')
+    go('analysis')
+  }
   const jobs = status?.jobs ?? []
   const issues = jobs.filter((j) => j.State !== 'ok' || j.Truncated)
   const live = typeof range === 'number'
   const active = page === 'overview' || page === 'analysis'
-  const time = active || page === 'rules' || page === 'dns'
+  const time = (active && current !== 'calendar') || page === 'rules' || page === 'dns'
   const now = status?.now ?? 0
-  const span = view?.traffic ?? view?.report
-  const pick = (k: 'out' | 'device' | 'target', v: string) => {
-    setFilters({ ...filters, devicePage: '0', targetPage: '0', [k]: v === filters[k] ? '' : v })
+  const span = view?.traffic ?? view?.paths ?? view?.report
+  const changeFilters = (next: Filters) => {
+    setFilters({
+      ...next,
+      expand: next.terms === filters.terms ? next.expand : '',
+      devicePage: '0',
+      targetPage: '0',
+    })
+    const outs = next.terms.filter((t) => t.field === 'out')
+    setRuleFilters({ ...empty, sort: next.sort, terms: outs.length === 1 && !outs[0].exclude ? outs : [] })
+  }
+  const pick = (field: Field, value: string) => {
+    changeFilters({ ...filters, terms: toggleTerm(filters.terms, { field, value, exclude: false }) })
     if (page === 'overview') analyze()
   }
-  const sort = (sort: Filters['sort']) => setFilters({ ...filters, devicePage: '0', targetPage: '0', sort })
-  const zoom = (p: Point) => {
-    if (!live && range.from === p.At && range.to === p.Until) return
-    setPast([...past, range])
+  const focusNode = (field: Field, value: string) => {
+    const remaining = filters.terms.filter((t) => t.exclude || t.field !== field)
+    changeFilters({ ...filters, terms: [...remaining, { field, value, exclude: false }] })
+  }
+  const zoom = (p: Pick<Point, 'At' | 'Until'>) => {
+    if (current !== 'calendar' && !live && range.from === p.At && range.to === p.Until) return
+    if (current === 'calendar') {
+      setCalendarScroll(window.scrollY)
+      window.scrollTo(0, 0)
+    }
+    setPast([...past, { range, tab: current }])
     setRange({ from: p.At, to: p.Until })
     analyze()
   }
   const undo = () => {
-    setRange(past.at(-1) ?? 3600)
+    const last = past.at(-1)
+    setRange(last?.range ?? 3600)
+    if (page === 'analysis') {
+      resume.current = last?.tab === 'calendar'
+      setTab(last?.tab ?? 'traffic')
+    }
     setPast(past.slice(0, -1))
   }
   const toggle = () => {
@@ -407,7 +479,7 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
                   </>
                 ) : time ? (
                   '读取时段…'
-                ) : page === 'history' ? (
+                ) : page === 'history' || current === 'calendar' ? (
                   '最近 90 天 · ' + user.timezone
                 ) : (
                   '后台任务与数据保留策略'
@@ -440,16 +512,37 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
               {issues.map((j) => jobNames[j.Kind]).join('、')} 采集异常，查看状态 <ArrowRight size={14} />
             </button>
           )}
-          {(page === 'analysis' ||
-            page === 'rules' ||
-            (page === 'overview' && (filters.out || filters.device || filters.target))) && (
-            <FiltersBar
-              filters={page === 'rules' ? { ...filters, device: '', target: '' } : filters}
-              pick={pick}
-              sort={sort}
-              clear={() => setFilters(empty)}
+          {page === 'analysis' && (
+            <>
+              <FiltersBar filters={filters} change={changeFilters} exit={exit} sort={current === 'traffic'} />
+              <div className="analysis-tabs" role="group" aria-label="分析视图">
+                {tabs.map(([k, name, Icon]) => (
+                  <button key={k} aria-pressed={current === k} onClick={() => setTab(k)}>
+                    <Icon size={16} />
+                    {name}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {page === 'overview' && filters.terms.length > 0 && (
+            <FiltersBar compact filters={filters} change={changeFilters} exit={exit} />
+          )}
+          {page === 'rules' && (
+            <FiltersBar filters={ruleFilters} change={setRuleFilters} exit={exit} sort fields={['out']} />
+          )}
+          {view?.paths && (
+            <FlowDiagram
+              data={view.paths}
+              metric={metric}
+              setMetric={setMetric}
+              outFirst={outFirst}
+              reverse={() => setOutFirst(!outFirst)}
+              group={filters.group}
+              pick={focusNode}
             />
           )}
+          {view?.calendar && <CalendarView data={view.calendar} open={zoom} />}
           {!view && !error && <div className="blank">正在读取数据…</div>}
           {view?.traffic && (
             <TrafficView
@@ -459,7 +552,7 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
               filters={filters}
               live={live}
               pick={pick}
-              sort={sort}
+              expand={(expand) => setFilters({ ...filters, targetPage: '0', expand })}
               paginate={(k, n) => setFilters({ ...filters, [k + 'Page']: String(n) })}
               zoom={zoom}
               analyze={analyze}

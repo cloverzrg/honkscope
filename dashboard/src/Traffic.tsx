@@ -7,10 +7,22 @@ import {
   Laptop,
   Network,
   Route,
-  X,
+  ChevronRight,
+  ArrowLeft,
   type LucideIcon,
 } from 'lucide-react'
-import { date, num, size, type Filters, type Job, type Point, type Row, type Traffic } from './api'
+import {
+  date,
+  num,
+  size,
+  outLabel,
+  type Field,
+  type Filters,
+  type Job,
+  type Point,
+  type Row,
+  type Traffic,
+} from './api'
 import Chart, { Spark } from './Chart'
 
 const colors = ['#dc7957', '#41978b', '#6889c8', '#d5a453', '#9883be', '#65acbd']
@@ -21,8 +33,8 @@ interface Props {
   jobs: Job[]
   analysis: boolean
   live: boolean
-  pick: (k: Selector, v: string) => void
-  sort: (s: Filters['sort']) => void
+  pick: (k: Field, v: string) => void
+  expand: (name: string) => void
   paginate: (k: Selector, n: number) => void
   zoom: (p: Point) => void
   analyze: () => void
@@ -63,7 +75,7 @@ function Metrics({ r, jobs, live, filters }: { r: Traffic; jobs: Job[]; live: bo
   const job = jobs[0],
     has = r.OutStats.Samples > 0
   const speed = (k: 'Down' | 'Up') =>
-    live
+    live && r.Resolution === 5
       ? r.RecentAt && r.To - r.RecentAt <= 5
         ? '当前 ' + size(r.Recent[k] / 5) + '/s'
         : '等待最新采样'
@@ -95,7 +107,11 @@ function Metrics({ r, jobs, live, filters }: { r: Traffic; jobs: Job[]; live: bo
         name="新增连接"
         value={has ? num(r.Total.Connections) : '—'}
         accent="var(--blue)"
-        hint={live && !filters.out && job?.State === 'ok' ? `当前活跃 ${num(job.Active)}` : '区间内累计连接'}
+        hint={
+          live && !filters.terms.some((t) => t.field === 'out') && job?.State === 'ok'
+            ? `当前活跃 ${num(job.Active)}`
+            : '区间内累计连接'
+        }
       />
       <Metric
         icon={CircleAlert}
@@ -123,9 +139,11 @@ function ListCard({
   count,
   action,
   page = 0,
+  expand,
   paginate,
 }: {
   page?: number
+  expand?: Props['expand']
   paginate?: Props['paginate']
   field: Selector
   rows: Row[]
@@ -137,6 +155,8 @@ function ListCard({
   count?: number
   action?: React.ReactNode
 }) {
+  const grouped = field === 'target' && filters.group && !filters.expand
+  const dimension = grouped ? 'domain' : field
   const metric = filters.sort === 'down' ? 'Down' : 'Up'
   const total = rows.reduce((a, b) => a + b[metric], 0)
   return (
@@ -148,6 +168,12 @@ function ListCard({
         </h2>
         {action ?? <span className="fine">{count ?? rows.length} 项</span>}
       </div>
+      {field === 'target' && filters.expand && (
+        <button className="link back-domain" onClick={() => expand?.('')}>
+          <ArrowLeft size={14} />
+          <span className="truncate">{filters.expand} · 返回主域名</span>
+        </button>
+      )}
       {!rows.length ? (
         <div className="blank">没有匹配的流量记录</div>
       ) : (
@@ -165,7 +191,15 @@ function ListCard({
             </div>
           )}
           <div className="row-head">
-            <span>{field === 'out' ? '出站名称' : field === 'device' ? '来源 IP / MAC' : '域名或 IP'}</span>
+            <span>
+              {field === 'out'
+                ? '出站名称'
+                : field === 'device'
+                  ? '来源 IP / MAC'
+                  : grouped
+                    ? '主域名或 IP'
+                    : '域名或 IP'}
+            </span>
             <span>下载</span>
             <span>上传</span>
           </div>
@@ -173,32 +207,43 @@ function ListCard({
             {rows.slice(0, limit).map((v, i) => {
               const ip = field === 'device' && v.IP && v.IP !== v.Name
               return (
-                <button
-                  key={v.Name}
-                  className={`rank ${filters[field] === v.Name ? 'selected' : ''}`}
-                  onClick={() => pick(field, v.Name)}
-                  title={v.Name}
-                >
-                  <div className="row-main">
-                    {field === 'out' ? (
-                      <i className="dot" style={{ background: colors[i % colors.length] }} />
-                    ) : (
-                      <span className="index">{100 * page + i + 1}</span>
-                    )}
-                    <div className="min-w-0">
-                      <div className="truncate">{ip ? v.IP : v.Name}</div>
-                      {ip && <small>{v.Name}</small>}
-                    </div>
-                  </div>
-                  <span>{size(v.Down, 1)}</span>
-                  <span>{size(v.Up, 1)}</span>
-                  {field !== 'out' && (
-                    <i
-                      className="rank-line"
-                      style={{ width: Math.max(0, (v[metric] / (rows[0][metric] || 1)) * 95) + '%' }}
-                    />
+                <div key={v.Name} className="rank-item">
+                  {grouped && (
+                    <button
+                      className="icon"
+                      title={'展开 ' + v.Name}
+                      aria-label={'展开 ' + v.Name}
+                      onClick={() => expand?.(v.Name)}
+                    >
+                      <ChevronRight />
+                    </button>
                   )}
-                </button>
+                  <button
+                    className={`rank ${filters.terms.some((t) => t.field === dimension && !t.exclude && t.value === v.Name) ? 'selected' : ''}`}
+                    onClick={() => pick(dimension, v.Name)}
+                    title={v.Name}
+                  >
+                    <div className="row-main">
+                      {field === 'out' ? (
+                        <i className="dot" style={{ background: colors[i % colors.length] }} />
+                      ) : (
+                        <span className="index">{100 * page + i + 1}</span>
+                      )}
+                      <div className="min-w-0">
+                        <div className="truncate">{ip ? v.IP : v.Name}</div>
+                        {ip && <small>{v.Name}</small>}
+                      </div>
+                    </div>
+                    <span>{size(v.Down, 1)}</span>
+                    <span>{size(v.Up, 1)}</span>
+                    {field !== 'out' && (
+                      <i
+                        className="rank-line"
+                        style={{ width: Math.max(0, (v[metric] / (rows[0][metric] || 1)) * 95) + '%' }}
+                      />
+                    )}
+                  </button>
+                </div>
               )
             })}
           </div>
@@ -234,7 +279,7 @@ function Attribution({ r, filters }: { r: Traffic; filters: Filters }) {
       <div className="compare-grid">
         <div>
           <span>
-            {filters.out || '全部出站'} · {k === 'Up' ? '上传' : '下载'}
+            {outLabel(filters)} · {k === 'Up' ? '上传' : '下载'}
           </span>
           <b>{has ? size(r.Total[k]) : '—'}</b>
         </div>
@@ -261,49 +306,6 @@ function Attribution({ r, filters }: { r: Traffic; filters: Filters }) {
   )
 }
 
-export function FiltersBar({
-  filters,
-  pick,
-  sort,
-  clear,
-}: {
-  filters: Filters
-  pick: Props['pick']
-  sort: Props['sort']
-  clear: () => void
-}) {
-  return (
-    <div className="filterbar">
-      <div className="flex flex-wrap gap-2 min-w-0">
-        {(['out', 'device', 'target'] as const).map(
-          (k) =>
-            filters[k] && (
-              <button className="chip" key={k} onClick={() => pick(k, '')}>
-                <span className="truncate">{filters[k]}</span>
-                <X size={13} />
-              </button>
-            ),
-        )}
-        {filters.out || filters.device || filters.target ? (
-          <button className="link" onClick={clear}>
-            清除筛选
-          </button>
-        ) : (
-          <span className="fine">点击出站、设备或目标进行筛选</span>
-        )}
-      </div>
-      <div className="seg">
-        <button className={filters.sort === 'down' ? 'on' : ''} onClick={() => sort('down')}>
-          按下载
-        </button>
-        <button className={filters.sort === 'up' ? 'on' : ''} onClick={() => sort('up')}>
-          按上传
-        </button>
-      </div>
-    </div>
-  )
-}
-
 export default function TrafficView({
   r,
   filters,
@@ -312,6 +314,7 @@ export default function TrafficView({
   live,
   pick,
   paginate,
+  expand,
   zoom,
   analyze,
 }: Props) {
@@ -376,7 +379,8 @@ export default function TrafficView({
             {...lists}
             rows={r.Targets}
             field="target"
-            title="目标排行"
+            title={filters.group && !filters.expand ? '主域名排行' : '目标排行'}
+            expand={expand}
             icon={Globe2}
             count={r.TargetCount}
             page={r.TargetPage}

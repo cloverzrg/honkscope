@@ -40,7 +40,7 @@ func TestOfflineDashboard(t *testing.T) {
 		}
 		return w
 	}
-	endpoints := []string{"session", "traffic", "rules", "dns", "history", "status"}
+	endpoints := []string{"session", "traffic", "rules", "dns", "history", "status", "paths", "calendar", "options?field=domain"}
 	for _, p := range endpoints {
 		req("GET", p, "", 401)
 	}
@@ -57,6 +57,10 @@ func TestOfflineDashboard(t *testing.T) {
 		t.Fatal("empty DNS counters must be an array")
 	}
 	req("GET", "traffic?from=42", "", 400)
+	req("GET", "traffic?device=a&device=b&excludeOut=Direct&group=domain&keyword=VidEO", "", 200)
+	for _, path := range []string{"options?field=bad", "paths?metric=invalid", "calendar?group=bad", "traffic?targetPage=-1", "traffic?keyword=%00", "traffic?" + strings.Repeat("out=x&", 65)} {
+		req("GET", path, "", 400)
+	}
 	req("POST", "logout", "{}", 204)
 	req("GET", "status", "", 401)
 }

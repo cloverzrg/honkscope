@@ -15,6 +15,7 @@ test('登录后定位峰值、设备和目标，退出后拒绝查询', async ({
       await page.screenshot({
         path: process.env.HS_SCREENSHOTS + '/' + info.project.name + '-' + name + '.png',
         fullPage: true,
+        animations: 'disabled',
       })
   }
   const fits = async () =>
@@ -44,6 +45,14 @@ test('登录后定位峰值、设备和目标，退出后拒绝查询', async ({
   const open = async () => {
     if (info.project.name === 'mobile') await page.getByRole('button', { name: '打开菜单' }).click()
   }
+  // In a long-running demo the next hourly sync fills the mock's moving gap.
+  // Omit one hour only in this browser so the missing-data check is repeatable.
+  await page.route('**/api/dashboard/history', async (route) => {
+    const response = await route.fetch()
+    const history = await response.json()
+    history.Hourly.splice(5, 1)
+    await route.fulfill({ response, json: history })
+  })
   for (const [tab, title] of [
     ['分流规则', '规则流量'],
     ['DNS 统计', '缓存命中率'],
@@ -76,5 +85,114 @@ test('登录后定位峰值、设备和目标，退出后拒绝查询', async ({
   await page.getByRole('button', { name: '退出登录' }).click()
   await expect(page.getByLabel('管理员账号')).toBeVisible()
   expect((await page.request.get('/api/dashboard/traffic')).status()).toBe(401)
+  expect(errors).toEqual([])
+})
+
+test('组合条件联动域名、流向和日历，返回后保留条件', async ({ page }, info) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.goto('./')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const shot = async (name: string) => {
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+      .toBe(true)
+    if (process.env.HS_SCREENSHOTS) {
+      await page.screenshot({
+        path: process.env.HS_SCREENSHOTS + '/' + info.project.name + '-' + name + '.png',
+        fullPage: true,
+        animations: 'disabled',
+      })
+    }
+  }
+  await page.getByLabel('管理员账号').fill('demo')
+  await page.getByLabel('密码').fill('demo')
+  await button('登录').click()
+  await button('流量分析').click()
+  await page.getByLabel('主域名聚合').check()
+  await button('展开 example.org').click()
+  await expect(page.locator('.rank').filter({ hasText: 'cdn.example.org' })).toBeVisible()
+  await expect(page.locator('.rank').filter({ hasText: 'files.example.org' })).toBeVisible()
+  await expect(page.locator('.rank').filter({ hasText: 'example.com' })).toHaveCount(0)
+  await button('example.org · 返回主域名').click()
+  await page.locator('.rank').filter({ hasText: 'example.org' }).click()
+  await button('出站').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('.choice').filter({ hasText: 'Direct' }).getByText('排除').click()
+  await button('应用筛选').click()
+  await button('设备').click()
+  for (const mac of ['0b:17', '0b:12']) {
+    await dialog.locator('.choice').filter({ hasText: mac }).getByText('包含').click()
+  }
+  await button('应用筛选').click()
+  await button('域名关键词').click()
+  await page.getByLabel('搜索域名关键词').fill('CDN')
+  await dialog.getByText('包含', { exact: true }).click()
+  await button('应用筛选').click()
+  await expect(page.locator('.chip')).toHaveCount(5)
+  await expect(button('命中采样')).toBeVisible()
+  await expect(page.locator('.rank').filter({ hasText: 'Direct' })).toHaveCount(0)
+  await button('出站计数').click()
+  await expect(page.getByLabel('出站上传和下载速率')).toBeVisible()
+  await button('命中采样').click()
+  await expect(page.locator('.rank').filter({ hasText: '192.0.2.23' })).toBeVisible()
+  await shot('filters')
+  await button('桑基流向图').click()
+  await expect(page.getByRole('heading', { name: '设备 → 出站 → 目标' })).toBeVisible()
+  await expect(page.locator('.flow-node')).toHaveCount(3)
+  await button('切换顺序').click()
+  await expect(page.getByRole('heading', { name: '设备 → 目标 → 出站' })).toBeVisible()
+  await button('上传').click()
+  await expect(button('上传')).toHaveAttribute('aria-pressed', 'true')
+  await button('流量日历').click()
+  await expect(page.getByText('筛选后的连接采样', { exact: true })).toBeVisible()
+  const days = page.locator('.week-grid button')
+  await expect(days).toHaveCount(90)
+  await expect(days.first()).toHaveClass(/missing/)
+  await days.last().click()
+  await expect(button('命中采样')).toBeVisible()
+  await expect(page.locator('.chip')).toHaveCount(5)
+  await button('返回').click()
+  await expect(days).toHaveCount(90)
+  await button('清除筛选').click()
+  await expect(page.getByText('Honk 全局用量', { exact: true })).toBeVisible()
+  await shot('calendar')
+  await button('桑基流向图').click()
+  await button('合计').click()
+  await button('切换顺序').click()
+  await expect(page.locator('.flow-node').first()).toBeVisible()
+  await shot('paths')
+  if (info.project.name === 'mobile') await button('打开菜单').click()
+  await button('深色模式').click()
+  if (info.project.name === 'mobile') await page.getByRole('link', { name: '流量分析' }).click()
+  await expect(page.locator('html')).toHaveClass(/dark/)
+  await shot('paths-dark')
+  const node = page.locator('.flow-node').filter({ hasText: 'Final' })
+  if (info.project.name === 'mobile') {
+    await node.tap()
+    await button('筛选此项').click()
+  } else await node.click()
+  await expect(page.locator('.chip')).toHaveCount(1)
+  await expect(page.locator('.flow-node').filter({ hasText: 'Direct' })).toHaveCount(0)
+  await button('清除筛选').click()
+  await button('域名关键词').click()
+  await page.getByLabel('搜索域名关键词').fill('no-match.invalid')
+  await dialog.getByText('包含', { exact: true }).click()
+  await button('应用筛选').click()
+  await expect(page.getByText('当前条件下无匹配流量')).toBeVisible()
+  await button('流量日历').click()
+  await expect(days.last()).toHaveAttribute('aria-label', /0 B/)
+  await button('清除筛选').click()
+  await expect(page.getByText('Honk 全局用量', { exact: true })).toBeVisible()
+  await shot('calendar-dark')
+  await button('设备').click()
+  await page.getByLabel('搜索设备').fill('192.0.2.23')
+  await expect(dialog.locator('.choice')).toHaveCount(1)
+  await expect(dialog.locator('.choice')).toContainText('0b:17')
+  // Native search inputs consume Escape to clear text before the dialog can close.
+  await page.keyboard.press('Escape')
+  await expect(page.getByLabel('搜索设备')).toHaveValue('')
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
   expect(errors).toEqual([])
 })

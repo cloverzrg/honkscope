@@ -15,6 +15,40 @@ import (
 type source func(context.Context, honk.Job) (honk.Frame, error)
 
 func (f source) Fetch(ctx context.Context, j honk.Job) (honk.Frame, error) { return f(ctx, j) }
+
+func TestActivePoll(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	index := slices.IndexFunc(honk.Jobs, func(j honk.Job) bool { return j.Kind == "active" })
+	if index == -1 || honk.Jobs[index].Path != "runtime" || honk.Jobs[index].Seconds != 5 {
+		t.Fatal(honk.Jobs)
+	}
+	tick := int64(1800000000)
+	for i, n := range []int64{32, -1, 0} {
+		client := source(func(context.Context, honk.Job) (honk.Frame, error) {
+			if n < 0 {
+				return honk.Frame{}, honk.ErrFormat
+			}
+			return honk.Frame{Active: n}, nil
+		})
+		if poll(t.Context(), s, client, honk.Jobs[index], tick+int64(i)*5) {
+			t.Fatal("unexpected usage retry")
+		}
+	}
+	jobs, err := s.Status(tick + 15)
+	if err != nil || jobs[index].State != "ok" || jobs[index].First != tick || jobs[index].Active != 0 || jobs[index].Records != 1 {
+		t.Fatal(jobs, err)
+	}
+	r, err := s.Traffic(t.Context(), tick+15, store.Query{From: tick, To: tick + 15})
+	if err != nil || len(r.ActiveTrend) != 3 || r.ActiveTrend[0].Active != 32 ||
+		r.ActiveTrend[1].Samples != 0 || r.ActiveTrend[2].Samples != 1 || r.ActiveTrend[2].Active != 0 {
+		t.Fatal(r.ActiveTrend, err)
+	}
+}
+
 func TestIndependentRecovery(t *testing.T) {
 	s, err := store.Open(filepath.Join(t.TempDir(), "db"))
 	if err != nil {

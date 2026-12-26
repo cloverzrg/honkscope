@@ -562,7 +562,7 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
             />
           )}
           {view?.report && (
-            <Report data={view.report} dns={page === 'dns'} j={jobs[page === 'dns' ? 3 : 2]} />
+            <Report data={view.report} dns={page === 'dns'} j={jobs.find((j) => j.Kind === page)!} />
           )}
           {view?.history && <Usage history={view.history} now={now} />}
           {page === 'status' && view?.incidents && (

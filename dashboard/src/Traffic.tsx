@@ -23,7 +23,7 @@ import {
   type Row,
   type Traffic,
 } from './api'
-import Chart, { Spark } from './Chart'
+import Chart, { ActiveChart, Spark } from './Chart'
 
 const colors = ['#dc7957', '#41978b', '#6889c8', '#d5a453', '#9883be', '#65acbd']
 type Selector = 'out' | 'device' | 'target'
@@ -72,7 +72,7 @@ function Metric({
 }
 
 function Metrics({ r, jobs, live, filters }: { r: Traffic; jobs: Job[]; live: boolean; filters: Filters }) {
-  const job = jobs[0],
+  const job = jobs.find((j) => j.Kind === 'active'),
     has = r.OutStats.Samples > 0
   const speed = (k: 'Down' | 'Up') =>
     live && r.Resolution === 5
@@ -109,7 +109,7 @@ function Metrics({ r, jobs, live, filters }: { r: Traffic; jobs: Job[]; live: bo
         accent="var(--blue)"
         hint={
           live && !filters.terms.some((t) => t.field === 'out') && job?.State === 'ok'
-            ? `当前活跃 ${num(job.Active)}`
+            ? `当前全局活跃 ${num(job.Active)}`
             : '区间内累计连接'
         }
       />
@@ -318,10 +318,10 @@ export default function TrafficView({
   zoom,
   analyze,
 }: Props) {
-  const out = jobs[0],
-    flows = jobs[1]
+  const out = jobs.find((j) => j.Kind === 'out'),
+    flows = jobs.find((j) => j.Kind === 'flows')
   const expected = (r.To - r.From) / 5
-  const start = flows?.First
+  const start = flows?.First ?? 0
   const lists = { filters, pick }
   const gap = r.Gap.Down + r.Gap.Up
   return (
@@ -347,6 +347,7 @@ export default function TrafficView({
         </div>
       )}
       <Chart r={r} zoom={zoom} compact={analysis} />
+      {!analysis && <ActiveChart r={r} />}
       {analysis && <Attribution r={r} filters={filters} />}
       <div className={analysis ? 'ranks three' : 'ranks'}>
         <ListCard

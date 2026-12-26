@@ -28,6 +28,7 @@ type Frame struct {
 	Truncated  bool
 	Visibility string
 	Hours      []Hour
+	Active     int64 `json:",omitempty"` // Global gauge, independent of outbound counters.
 }
 
 type counter struct {
@@ -75,6 +76,18 @@ func host(addr string) string {
 func decode(kind string, b []byte) (Frame, error) {
 	f := Frame{Entries: make(map[string]Entry)}
 	switch kind {
+	case "active":
+		var r struct {
+			Traffic struct {
+				Connections struct {
+					Total counter
+				}
+			}
+		}
+		if json.Unmarshal(b, &r) != nil || !r.Traffic.Connections.Total.set {
+			return f, ErrFormat
+		}
+		f.Active = r.Traffic.Connections.Total.value
 	case "out":
 		var r struct {
 			Since     string `json:"counter_since"`

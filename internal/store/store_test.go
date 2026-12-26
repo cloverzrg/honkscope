@@ -16,6 +16,7 @@ import (
 const base int64 = 1800000000
 
 var out, flows, rules, dns, usage = honk.Jobs[0], honk.Jobs[1], honk.Jobs[2], honk.Jobs[3], honk.Jobs[4]
+var active = honk.Jobs[5]
 
 func openTest(t *testing.T, path string) *Store {
 	t.Helper()
@@ -166,8 +167,85 @@ func TestIndependentJobs(t *testing.T) {
 	must(t, s.Failure("usage", base+180, honk.ErrUnsupported))
 	stats, err := s.Status(base + 180)
 	must(t, err)
-	if len(stats) != 5 || stats[4].State != "unsupported" || stats[3].State != "ok" {
+	if len(stats) != len(honk.Jobs) || stats[4].State != "unsupported" || stats[3].State != "ok" {
 		t.Fatal(stats)
+	}
+}
+
+func TestActiveConnections(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "active.db")
+	s := openTest(t, path)
+	save := func(offset, n int64) {
+		t.Helper()
+		must(t, s.Save(active, base+offset, honk.Frame{Active: n}))
+	}
+	save(0, 80)
+	save(4, 1000) // Duplicate in the same slot.
+	save(5, 260)
+	must(t, s.Failure(active.Kind, base+10, honk.ErrUnsupported))
+	must(t, s.Close())
+	s = openTest(t, path)
+	save(15, 0)
+	save(10, 999) // Late response after recovery.
+	save(55, 95)
+	save(60, 120)
+	must(t, s.Save(out, base, frame("x", 0)))
+	must(t, s.Save(out, base+5, frame("x", 20)))
+	r, err := s.Traffic(t.Context(), base+65, Query{From: base, To: base + 60, Out: "other", Device: "other"})
+	must(t, err)
+	if len(r.ActiveTrend) != 12 || r.Total.Connections != 0 || r.OutStats.Samples != 1 || r.FlowStats.Samples != 0 {
+		t.Fatal(r)
+	}
+	for i, p := range r.ActiveTrend {
+		n, ok := map[int]int64{0: 80, 1: 260, 3: 0, 11: 95}[i]
+		if p.At != base+int64(i)*5 || p.Until != p.At+5 || (p.Samples == 1) != ok || p.Active != n {
+			t.Fatalf("slot %d: %+v", i, p)
+		}
+	}
+	// Aggregating the fine tier and querying the minute tier must agree.
+	r = traffic(t, s, base+3600, base, base+3600)
+	want := ActivePoint{At: base, Until: base + 60, Samples: 4, Active: 260}
+	if r.Resolution != 5 || r.ActiveTrend[0] != want || r.ActiveTrend[1].Active != 120 || r.ActiveTrend[2].Samples != 0 {
+		t.Fatal(r.ActiveTrend[:3])
+	}
+	must(t, s.Prune(base+DetailTTL+120))
+	r = traffic(t, s, base+DetailTTL+120, base, base+120)
+	if r.Resolution != 60 || r.ActiveTrend[0] != want || r.ActiveTrend[1].Samples != 1 {
+		t.Fatal(r.ActiveTrend)
+	}
+	r = traffic(t, s, base+DetailTTL+120, base, base+86400)
+	if p := r.ActiveTrend[0]; p.Active != 260 || p.Samples != 5 || p.Until != base+900 {
+		t.Fatal(p)
+	}
+	for _, tc := range []struct{ now, want int64 }{{base + DetailTTL + 120, 2}, {base + SummaryTTL + 60, 1}, {base + SummaryTTL + 120, 0}} {
+		must(t, s.Prune(tc.now))
+		var count int64
+		must(t, s.sql.QueryRow("SELECT COUNT(*) FROM active_connections").Scan(&count))
+		if count != tc.want {
+			t.Fatalf("retained %d rows, want %d", count, tc.want)
+		}
+	}
+}
+
+func TestActiveLiveMinuteAndRollback(t *testing.T) {
+	s := openTest(t, "")
+	must(t, s.Save(active, base, honk.Frame{Active: 0}))
+	_, err := s.sql.Exec("CREATE TRIGGER fail_active BEFORE UPDATE ON jobs BEGIN SELECT RAISE(ABORT,'test failure'); END")
+	must(t, err)
+	if s.Save(active, base+5, honk.Frame{Active: 500}) == nil {
+		t.Fatal("expected failed write")
+	}
+	_, err = s.sql.Exec("DROP TRIGGER fail_active")
+	must(t, err)
+	must(t, s.Save(active, base+5, honk.Frame{Active: 30}))
+	for _, tc := range []struct{ end, samples, max int64 }{{5, 1, 0}, {10, 2, 30}} {
+		for _, span := range []int64{3600, 86400} {
+			r := traffic(t, s, base+tc.end, base-span, base+tc.end)
+			p := r.ActiveTrend[len(r.ActiveTrend)-1]
+			if p.Samples != tc.samples || p.Active != tc.max || p.Until != base+tc.end {
+				t.Fatalf("span %d: %+v", span, p)
+			}
+		}
 	}
 }
 

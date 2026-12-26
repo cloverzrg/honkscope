@@ -48,6 +48,9 @@ type Point struct {
 	honk.Values                 `gorm:"embedded"`
 	At, Until, Samples, Partial int64
 }
+type ActivePoint struct {
+	At, Until, Samples, Active int64
+}
 type Coverage struct{ Samples, Partial int64 }
 type Traffic struct {
 	Window
@@ -55,6 +58,7 @@ type Traffic struct {
 	OutStats, FlowStats                  Coverage
 	RecentAt                             int64
 	Trend, SelectedTrend                 []Point
+	ActiveTrend                          []ActivePoint
 	Outbounds, Devices, Targets          []Row
 	DeviceCount, TargetCount             int
 	DevicePage, TargetPage               int
@@ -95,6 +99,30 @@ func points(w Window, rows []Point) []Point {
 	}
 	return result
 }
+
+// Share the traffic time axis, but never its filters, deltas or coverage.
+func (r *Traffic) activeTrend(db *gorm.DB) error {
+	var rows []ActivePoint
+	// Only the live minute can extend to the exclusive end of the window.
+	err := db.Raw(`SELECT (ts/?)*? AS 'at',
+	    MAX(CASE WHEN latest>=? THEN prior_peak ELSE peak END) AS active,
+	    SUM(samples-(latest>=?)) AS samples
+	    FROM active_connections WHERE res=? AND ts>=? AND ts<? GROUP BY ts/?`,
+		r.Step, r.Step, r.To, r.To, r.Resolution, r.From, r.To, r.Step).Scan(&rows).Error
+	if err != nil {
+		return err
+	}
+	r.ActiveTrend = make([]ActivePoint, len(r.Trend))
+	for i, p := range r.Trend {
+		r.ActiveTrend[i] = ActivePoint{At: p.At, Until: p.Until}
+	}
+	for _, row := range rows {
+		p := &r.ActiveTrend[row.At/r.Step-r.From/r.Step]
+		p.Active, p.Samples = row.Active, row.Samples
+	}
+	return nil
+}
+
 func coverage(db *gorm.DB, w Window, kind string) (Coverage, error) {
 	var c Coverage
 	err := db.Raw(`SELECT COALESCE(SUM(samples),0) samples,COALESCE(SUM(partial),0) partial
@@ -154,6 +182,9 @@ func (s *Store) Traffic(ctx context.Context, now int64, q Query) (Traffic, error
 			return err
 		}
 		r.Trend = points(w, trend)
+		if err = r.activeTrend(db); err != nil {
+			return err
+		}
 		if w.Resolution == 5 {
 			var recent Point
 			if err = db.Raw(`SELECT p.ts+5 AS 'at',SUM(IFNULL(m.d,0)) down, SUM(IFNULL(m.u,0)) up

@@ -15,11 +15,16 @@ export interface Row extends Values {
   Version: string
   ID: string
 }
-export interface Point extends Values {
+export interface Sample {
   At: number
   Until: number
   Samples: number
+}
+export interface Point extends Sample, Values {
   Partial: number
+}
+export interface ActivePoint extends Sample {
+  Active: number
 }
 export interface Span {
   From: number
@@ -41,6 +46,7 @@ export interface Traffic extends Span {
   Recent: Values
   RecentAt: number
   Trend: Point[]
+  ActiveTrend: ActivePoint[]
   SelectedTrend: Point[] | null
   Outbounds: Row[]
   Devices: Row[]
@@ -167,7 +173,8 @@ export function outLabel(filters: Filters) {
 
 export const jobNames: Record<string, string> = {
   out: '出站计数',
-  flows: '活动连接',
+  flows: '连接明细',
+  active: '全局活动连接数',
   rules: '分流规则',
   dns: 'DNS 统计',
   usage: '小时用量',

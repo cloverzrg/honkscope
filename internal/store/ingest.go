@@ -94,7 +94,21 @@ func (s *Store) Save(j honk.Job, observed int64, f honk.Frame) error {
 			return nil
 		}
 		count := len(f.Entries)
-		if j.Kind == "usage" {
+		if j.Kind != "usage" && ts <= last/j.Seconds*j.Seconds {
+			return nil
+		}
+		switch j.Kind {
+		case "active":
+			// Gauges need no baseline. Keep the previous maximum so a live
+			// minute can exclude the reading exactly at the query's right edge.
+			if _, err = tx.Exec(`INSERT INTO active_connections(res,ts,peak,samples,latest)
+			    VALUES(5,?, ?,1,?), (60,?, ?,1,?)
+			    ON CONFLICT(res,ts) DO UPDATE SET prior_peak=peak, peak=MAX(peak,excluded.peak),
+			    samples=samples+1, latest=excluded.latest`, ts, f.Active, ts, ts/60*60, f.Active, ts); err != nil {
+				return err
+			}
+			active, count, data = f.Active, 1, nil
+		case "usage":
 			// Hourly snapshots can be refreshed within the same five-minute slot.
 			count = 0
 			for _, h := range f.Hours {
@@ -108,11 +122,8 @@ func (s *Store) Save(j honk.Job, observed int64, f honk.Frame) error {
 				count++
 			}
 			data = nil
-		} else {
+		default:
 			last = last / j.Seconds * j.Seconds
-			if ts <= last {
-				return nil
-			}
 			if last > 0 && ts-last < SummaryTTL {
 				var prev honk.Frame
 				if err = json.Unmarshal(data, &prev); err != nil {

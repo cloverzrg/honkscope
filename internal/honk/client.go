@@ -27,6 +27,7 @@ var Jobs = []Job{
 	{"rules", 30, "rules"},
 	{"dns", 60, "x-honk/dns/stats"},
 	{"usage", 300, "x-honk/runtime/usage?granularity=hour&days=90"},
+	{"active", 5, "runtime"},
 }
 
 var ErrUnsupported = errors.New("接口不支持")

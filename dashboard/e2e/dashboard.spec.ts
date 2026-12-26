@@ -1,5 +1,59 @@
 import { expect, test } from '@playwright/test'
 
+test('总览独立显示活动连接数，区分零值、缺采与不完整采样', async ({ page }, info) => {
+  const login = await page.request.post('/api/dashboard/login', {
+    data: { username: 'demo', password: 'demo' },
+  })
+  expect(login.ok()).toBe(true)
+  const chart = page.locator('.activity-chart')
+  await page.goto('./')
+  await expect(chart.getByRole('heading', { name: '全局活动连接数' })).toBeVisible()
+  await expect(chart.getByLabel('全局活动连接数趋势')).toBeVisible()
+  await expect(chart.locator('.subtle')).toHaveText('1 分钟内最高值')
+  await expect(page.getByText(/^当前全局活跃 /)).toBeVisible()
+  await page.getByRole('button', { name: '实时', exact: true }).click()
+  await expect(chart.locator('.subtle')).toHaveText('5 秒采样')
+  if (info.project.name === 'mobile') {
+    const slot = chart.locator('.hit').nth(20)
+    await slot.tap()
+    const time = await chart.locator('.tip strong').innerText()
+    await expect(slot).not.toBeFocused({ timeout: 10000 }) // 自动刷新后，所选采样点向左移动。
+    await expect(chart.locator('.tip strong')).toHaveText(time)
+  }
+  await page.route('**/api/dashboard/traffic?*', async (route) => {
+    const response = await route.fetch()
+    const traffic = await response.json()
+    for (const [i, p] of traffic.ActiveTrend.entries()) {
+      p.Active = i === 6 ? 260 : 0
+      p.Samples = traffic.Step > 60 || i === 5 ? 0 : i === 6 ? 2 : (p.Until - p.At) / 5
+    }
+    await route.fulfill({ response, json: traffic })
+  })
+  await page.getByRole('button', { name: '1 小时', exact: true }).click()
+  await expect(chart.locator('.graph g')).toHaveCount(2)
+  const hits = chart.locator('.hit')
+  await expect(hits.nth(4)).toHaveAttribute('aria-label', /活动连接数 0$/)
+  await expect(hits.nth(5)).toHaveAttribute('aria-label', /缺少采样$/)
+  await expect(hits.nth(6)).toHaveAttribute('aria-label', /活动连接数 260 采样不完整$/)
+  if (info.project.name === 'mobile') await hits.nth(6).tap()
+  else await hits.nth(6).hover()
+  await expect(chart.locator('.tip')).toContainText('260')
+  await expect(chart.locator('.tip')).toContainText('采样不完整')
+  if (process.env.HS_SCREENSHOTS)
+    await chart.screenshot({ path: process.env.HS_SCREENSHOTS + '/' + info.project.name + '-active.png' })
+  const select = (i: number) => (info.project.name === 'mobile' ? hits.nth(i).tap() : hits.nth(i).focus())
+  await select(5)
+  await expect(chart.locator('.tip')).toContainText('缺少采样')
+  await select(4)
+  await expect(chart.locator('.tip span')).toHaveText('0')
+  await page.getByRole('button', { name: '90 天' }).click()
+  await expect(chart).toContainText('此时段缺少活动连接采样')
+  await page.goto('./#status')
+  await expect(page.getByText('6 / 6 正常')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '全局活动连接数' })).toBeVisible()
+  await page.request.post('/api/dashboard/logout')
+})
+
 test('区分缺采、零流量和等待同步，查看采集异常记录', async ({ page }) => {
   const login = await page.request.post('/api/dashboard/login', { data: { username: 'demo', password: 'demo' } })
   expect(login.ok()).toBe(true)

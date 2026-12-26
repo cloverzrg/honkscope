@@ -234,7 +234,9 @@ export function Collection({ jobs, incidents, zone }: { jobs: Job[]; incidents: 
       <section className="card report">
         <div className="heading">
           <h2>采集任务</h2>
-          <span className="fine">{jobs.filter((j) => j.State === 'ok').length} / 5 正常</span>
+          <span className="fine">
+            {jobs.filter((j) => j.State === 'ok').length} / {jobs.length} 正常
+          </span>
         </div>
         <div className="jobs">
           {jobs.map((j) => (
@@ -258,7 +260,8 @@ export function Collection({ jobs, incidents, zone }: { jobs: Job[]; incidents: 
                   上次成功<b>{date(j.Success)}</b>
                 </span>
                 <span>
-                  记录数<b>{j.Success ? num(j.Records) : '—'}</b>
+                  {j.Kind === 'active' ? '上次连接数' : '记录数'}
+                  <b>{j.Success ? num(j.Kind === 'active' ? j.Active : j.Records) : '—'}</b>
                 </span>
                 <span>
                   首次成功<b>{date(j.First)}</b>

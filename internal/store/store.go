@@ -54,6 +54,11 @@ CREATE TABLE IF NOT EXISTS pulse(
  kind TEXT NOT NULL, res INTEGER NOT NULL, ts INTEGER NOT NULL, samples INTEGER NOT NULL, partial INTEGER NOT NULL,
  PRIMARY KEY(kind,res,ts)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS active_connections(
+ res INTEGER NOT NULL, ts INTEGER NOT NULL, peak INTEGER NOT NULL, samples INTEGER NOT NULL,
+ latest INTEGER NOT NULL, prior_peak INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(res,ts)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS hours(
  ts INTEGER PRIMARY KEY, d INTEGER NOT NULL, u INTEGER NOT NULL, n INTEGER NOT NULL
 );
@@ -111,9 +116,12 @@ func (s *Store) transaction(fn func(*sql.Tx) error) error {
 
 func (s *Store) Prune(now int64) error {
 	return s.transaction(func(tx *sql.Tx) error {
-		for _, table := range []string{"metric", "pulse"} {
-			for _, kind := range []string{"out", "flows", "rules", "dns"} {
-				for res, ttl := range map[int]int64{5: DetailTTL, 60: SummaryTTL} {
+		for res, ttl := range map[int]int64{5: DetailTTL, 60: SummaryTTL} {
+			if _, err := tx.Exec("DELETE FROM active_connections WHERE res=? AND ts<?", res, now-ttl); err != nil {
+				return err
+			}
+			for _, table := range []string{"metric", "pulse"} {
+				for _, kind := range []string{"out", "flows", "rules", "dns"} {
 					stmt := fmt.Sprintf("DELETE FROM %s WHERE kind=? AND res=? AND ts<?", table)
 					if _, err := tx.Exec(stmt, kind, res, now-ttl); err != nil {
 						return err

@@ -72,6 +72,14 @@ func TestDecode(t *testing.T) {
 		kind, body string
 		ok         bool
 	}{
+		{"active", `{"traffic":{"connections":{"total":0}}}`, true},
+		{"active", `{"traffic":{"connections":{"tcp":23,"udp":45}}}`, false},
+		{"active", `{"traffic":{"connections":{"total":null}}}`, false},
+		{"active", `{"traffic":{"connections":{"total":-1}}}`, false},
+		{"active", `{"traffic":{"connections":{"total":0.5}}}`, false},
+		{"active", `{"traffic":{"connections":{"total":"oops"}}}`, false},
+		{"active", `{"traffic":{"connections":{"total":"9223372036854775808"}}}`, false},
+		{"active", `{"connections":{"total":8}}`, false},
 		{"out", `{"counter_since":"a","outbounds":[{"name":"x","total_connections":1,"errors":"0","download_bytes":"5250","upload_bytes":40}]}`, true},
 		{"out", `{"counter_since":"a","outbounds":[{"name":"x","total_connections":1,"errors":"0","download_bytes":"-5250","upload_bytes":40}]}`, false},
 		{"rules", `{"generation_id":"test","rules":[{"rule_id":"r","expression":"catch","kind":"fallback","download_bytes":"2","upload_bytes":"0"}]}`, true},
@@ -83,6 +91,15 @@ func TestDecode(t *testing.T) {
 		_, err := decode(tc.kind, []byte(tc.body))
 		if (err == nil) != tc.ok {
 			t.Errorf("%s %s: %v", tc.kind, tc.body, err)
+		}
+	}
+}
+
+func TestRuntimeConnections(t *testing.T) {
+	for _, total := range []string{"260", `"260"`} {
+		f, err := decode("active", []byte(`{"traffic":{"connections":{"total":`+total+`,"tcp":10,"udp":20}}}`))
+		if err != nil || f.Active != 260 {
+			t.Fatalf("total %s: got %+v, %v", total, f, err)
 		}
 	}
 }

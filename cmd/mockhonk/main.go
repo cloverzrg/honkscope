@@ -57,6 +57,10 @@ func snapshot(path string, t time.Time) any {
 	tick := t.Unix() / 5
 	ts := t.UTC().Format(time.RFC3339)
 	switch path {
+	case "runtime":
+		p := float64(tick % cycle)
+		active := 80 + int(18*math.Sin(p/24)+7*math.Cos(p/6)+160*math.Exp(-math.Pow((p-450)/12, 2)))
+		return object{"traffic": object{"sampled_at": ts, "connections": object{"total": active}}}
 	case "x-honk/dns/stats":
 		n := t.Unix() / 60
 		return object{"counter_since": epoch, "observed_at": ts, "counters": object{

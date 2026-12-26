@@ -465,6 +465,25 @@ nav .warn-dot {
 .compact .plot {
   height: 138px;
 }
+.activity-chart .heading {
+  flex-wrap: wrap;
+}
+.activity-chart .plot {
+  margin-bottom: 26px;
+}
+.activity-chart .tip {
+  width: 166px;
+}
+.activity-chart .tip strong {
+  display: block;
+  text-wrap: balance;
+}
+.activity-chart .axis span:only-child {
+  margin: auto;
+}
+.activity-chart .graph-empty {
+  height: 152px;
+}
 .graph {
   position: absolute;
   inset: 0;
@@ -1057,6 +1076,9 @@ input {
     font-size: 11px;
     padding: 8px;
     min-width: 132px;
+  }
+  .activity-chart .tip {
+    width: 132px;
   }
   .login {
     padding: 26px;

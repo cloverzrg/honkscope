@@ -1,0 +1,18 @@
+# Traefik 覆盖文件。与 docker-compose.yaml 一起使用。
+services:
+  honkscope:
+    ports: !reset []
+    environment:
+      COOKIE_SECURE: "true"
+    networks:
+      - traefik-net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.honkscope.rule=Host(`honkscope.example.com`)"
+      - "traefik.http.routers.honkscope.entrypoints=websecure"
+      - "traefik.http.routers.honkscope.tls=true"
+      - "traefik.http.services.honkscope.loadbalancer.server.port=3070"
+
+networks:
+  traefik-net:
+    external: true

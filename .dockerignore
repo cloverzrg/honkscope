@@ -1,0 +1,13 @@
+.git
+.env*
+data
+dashboard/node_modules
+internal/dashboard/static/dist
+dashboard/dist
+server
+mockhonk
+*.db*
+*.log
+.DS_Store
+dashboard/test-results
+dashboard/playwright-report

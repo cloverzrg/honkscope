@@ -1,0 +1,186 @@
+export interface Session {
+  username: string
+  timezone: string
+}
+export interface Values {
+  Down: number
+  Up: number
+  Connections: number
+  Errors: number
+}
+export interface Row extends Values {
+  Name: string
+  IP: string
+  Out: string
+  Version: string
+  ID: string
+}
+export interface Point extends Values {
+  At: number
+  Until: number
+  Samples: number
+  Partial: number
+}
+export interface Span {
+  From: number
+  To: number
+  Step: number
+  Resolution: number
+}
+interface Coverage {
+  Samples: number
+  Partial: number
+}
+export interface Traffic extends Span {
+  OutStats: Coverage
+  FlowStats: Coverage
+  Total: Values
+  Sample: Values
+  Selected: Values
+  Gap: Values
+  Recent: Values
+  RecentAt: number
+  Trend: Point[]
+  Outbounds: Row[]
+  Devices: Row[]
+  Targets: Row[]
+  Comparable: boolean
+  DeviceCount: number
+  TargetCount: number
+  DevicePage: number
+  TargetPage: number
+}
+export interface Breakdown extends Span, Coverage {
+  Rows: Row[]
+}
+export interface Job {
+  Kind: string
+  State: string
+  Message: string
+  Visibility: string
+  Epoch: string
+  First: number
+  Attempt: number
+  Success: number
+  Records: number
+  Active: number
+  Seconds: number
+  Truncated: boolean
+}
+export interface Status {
+  now: number
+  jobs: Job[]
+}
+export interface Period extends Values {
+  At: number
+  Hours: number
+}
+export interface Archive extends Values {
+  At: number
+  Start: number
+  Epoch: string
+  Out: string
+  Kind: string
+}
+export interface History {
+  Hourly: Period[]
+  Daily: Period[]
+  Archives: Archive[]
+  Gaps: Archive[]
+}
+export type Filters = {
+  out: string
+  device: string
+  target: string
+  devicePage: string
+  targetPage: string
+  sort: 'down' | 'up'
+}
+export type Range = number | { from: number; to: number }
+export const empty: Filters = {
+  out: '',
+  device: '',
+  target: '',
+  devicePage: '0',
+  targetPage: '0',
+  sort: 'down',
+}
+export const jobNames: Record<string, string> = {
+  out: '出站计数',
+  flows: '活动连接',
+  rules: '分流规则',
+  dns: 'DNS 统计',
+  usage: '小时用量',
+}
+export const stateNames: Record<string, string> = {
+  ok: '正常',
+  waiting: '等待首次采集',
+  error: '采集失败',
+  unsupported: '不支持',
+  stale: '更新延迟',
+}
+
+export class Unauthorized extends Error {}
+export async function api<T>(path: string, data?: object, signal?: AbortSignal): Promise<T> {
+  const r = await fetch('/api/dashboard/' + path, {
+    signal,
+    cache: 'no-store',
+    method: data ? 'POST' : 'GET',
+    ...(data ? { body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } } : {}),
+  })
+  if (r.status === 401 && path !== 'login') throw new Unauthorized()
+  if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || '面板服务暂时不可用')
+  return r.status === 204 ? (undefined as T) : r.json()
+}
+export const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+export function size(n: number, digits?: number) {
+  const i = Math.min(5, Math.floor(Math.log(Math.max(1, n)) / Math.log(1024)))
+  const v = n / 1024 ** i
+  return `${Number(v.toFixed(digits ?? (i === 0 ? 0 : v >= 100 ? 1 : 2)))} ${units[i]}`
+}
+export const num = (n: number) => n.toLocaleString('zh-CN')
+export const duration = (n: number) =>
+  n >= 3600 ? n / 3600 + ' 小时' : n >= 60 ? n / 60 + ' 分钟' : n + ' 秒'
+let clock = new Intl.DateTimeFormat()
+export function changeZone(zone: string) {
+  clock = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  })
+}
+export function date(t: number, part: 'full' | 'short' | 'hm' | 'hms' | 'day' | 'input' = 'short') {
+  if (!t) return '—'
+  const s = clock.format(t * 1000)
+  switch (part) {
+    case 'input':
+      return s.replace(' ', 'T')
+    case 'full':
+      return s
+    case 'day':
+      return s.slice(0, 10)
+    case 'hm':
+      return s.slice(11, 16)
+    case 'hms':
+      return s.slice(11)
+    default:
+      return s.slice(5)
+  }
+}
+export function parseLocal(value: string) {
+  const wall = Date.parse(value + 'Z') / 1000
+  if (!Number.isFinite(wall)) return 0
+  let t = wall
+  for (let i = 0; i < 2; i++) t += wall - Date.parse(date(t, 'input') + 'Z') / 1000
+  return t
+}
+export function bounds(range: Range, now: number) {
+  if (typeof range !== 'number') return range
+  const to = Math.floor((now - 1) / 5) * 5
+  return { from: to - range, to }
+}

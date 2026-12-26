@@ -1,0 +1,16 @@
+services:
+  honkscope:
+    build: .
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Singapore}
+      HONK_URL: ${HONK_URL:?设置 HONK_URL}
+      HONK_USERNAME: ${HONK_USERNAME:?设置 HONK_USERNAME}
+      HONK_PASSWORD: ${HONK_PASSWORD:?设置 HONK_PASSWORD}
+      DASHBOARD_USERNAME: ${DASHBOARD_USERNAME:?设置 DASHBOARD_USERNAME}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:?设置 DASHBOARD_PASSWORD}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-3070}:3070"
+    volumes:
+      - ./data:/app/data

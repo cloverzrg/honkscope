@@ -1,0 +1,62 @@
+package handler
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cloverzrg/honkscope/internal/honk"
+	"github.com/cloverzrg/honkscope/internal/store"
+	"github.com/gin-gonic/gin"
+)
+
+func TestOfflineDashboard(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now().Unix() / 5 * 5
+	if err = s.Failure("out", now, honk.ErrAuth); err != nil {
+		t.Fatal(err)
+	}
+	r := New(s, Config{Username: "panel", Password: "temporary", Location: time.UTC})
+	var session *http.Cookie
+	req := func(method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		request := httptest.NewRequest(method, "/api/dashboard/"+path, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		if session != nil {
+			request.AddCookie(session)
+		}
+		r.ServeHTTP(w, request)
+		if w.Code != status || strings.Contains(w.Body.String(), "temporary") {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+		return w
+	}
+	endpoints := []string{"session", "traffic", "rules", "dns", "history", "status"}
+	for _, p := range endpoints {
+		req("GET", p, "", 401)
+	}
+	req("POST", "login", `{"username":"panel","password":"bad"}`, 401)
+	w := req("POST", "login", `{"username":"panel","password":"temporary"}`, 200)
+	session = w.Result().Cookies()[0]
+	if !session.HttpOnly || session.SameSite != http.SameSiteStrictMode {
+		t.Fatal("cookie flags")
+	}
+	for _, p := range endpoints {
+		req("GET", p, "", 200)
+	}
+	if strings.Contains(req("GET", "dns", "", 200).Body.String(), "\"Rows\":null") {
+		t.Fatal("empty DNS counters must be an array")
+	}
+	req("GET", "traffic?from=42", "", 400)
+	req("POST", "logout", "{}", 204)
+	req("GET", "status", "", 401)
+}

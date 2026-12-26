@@ -1,0 +1,34 @@
+name: honkscope-demo
+services:
+  mock:
+    build:
+      context: .
+      target: mock
+    command: ["-listen", ":19090"]
+  seed:
+    build:
+      context: .
+      target: mock
+    volumes:
+      - demo:/app/data
+    entrypoint: ["/bin/sh", "-c", "test -f /app/data/honkscope.db || /mockhonk -seed /app/data/honkscope.db"]
+  honkscope:
+    build: .
+    depends_on:
+      mock:
+        condition: service_started
+      seed:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:13070:3070"
+    environment:
+      HONK_URL: http://mock:19090
+      HONK_USERNAME: mock
+      HONK_PASSWORD: mock
+      DASHBOARD_USERNAME: demo
+      DASHBOARD_PASSWORD: demo
+      TZ: Asia/Singapore
+    volumes:
+      - demo:/app/data
+volumes:
+  demo: {}

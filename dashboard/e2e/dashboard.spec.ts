@@ -1,5 +1,54 @@
 import { expect, test } from '@playwright/test'
 
+test('区分缺采、零流量和等待同步，查看采集异常记录', async ({ page }) => {
+  const login = await page.request.post('/api/dashboard/login', { data: { username: 'demo', password: 'demo' } })
+  expect(login.ok()).toBe(true)
+  const hour = Math.floor(Date.now() / 3600000) * 3600
+  await page.route('**/api/dashboard/traffic?*', async (route) => {
+    const response = await route.fetch()
+    const traffic = await response.json()
+    for (const [i, samples] of [0, 1].entries()) {
+      Object.assign(traffic.Trend[i], { Samples: samples, Down: 0, Up: 0 })
+    }
+    await route.fulfill({ response, json: traffic })
+  })
+  await page.route('**/api/dashboard/history', async (route) => {
+    const response = await route.fetch()
+    const history = await response.json()
+    history.Hourly = [{ At: hour - 7200, Hours: 1, Down: 0, Up: 0, Connections: 0 }]
+    await route.fulfill({ response, json: history })
+  })
+  await page.route('**/api/dashboard/calendar?*', async (route) => {
+    const response = await route.fetch()
+    const calendar = await response.json()
+    Object.assign(calendar.Days.at(-1), { Pending: true, Samples: 4, Expected: 5 })
+    await route.fulfill({ response, json: calendar })
+  })
+  await page.route('**/api/dashboard/incidents', (route) => {
+    const event = { Kind: 'out', Started: hour - 30, LastFailure: hour - 25, Failures: 2, Message: '请求超时' }
+    return route.fulfill({ json: [{ ...event, Recovered: 0 }, { ...event, Kind: 'dns', Recovered: hour }] })
+  })
+  await page.goto('./')
+  await expect(page.locator('.hit').first()).toHaveAttribute('aria-label', /缺少采样$/)
+  await expect(page.locator('.hit').nth(1)).toHaveAttribute('aria-label', /下载 0 B 上传 0 B$/)
+  await page.goto('./#history')
+  await page.getByRole('button', { name: '每小时', exact: true }).click()
+  const rows = page.locator('tbody tr')
+  await expect(rows.first()).toContainText('等待同步')
+  await expect(rows.nth(1)).toContainText('缺失')
+  await expect(rows.nth(2)).toContainText('0 B')
+  await page.goto('./#analysis')
+  await page.getByRole('button', { name: '流量日历' }).click()
+  await expect(page.locator('.day-summary')).toContainText('当前小时等待同步')
+  await expect(page.locator('.week-grid button').last()).not.toHaveClass(/missing|partial/)
+  await page.goto('./#status')
+  await expect(page.getByRole('heading', { name: '采集异常记录' })).toBeVisible()
+  await expect(rows.first()).toContainText('尚未恢复')
+  await expect(rows.nth(1)).toContainText('请求超时')
+  await expect(rows.nth(1).locator('td').last()).toHaveText(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/)
+  await page.request.post('/api/dashboard/logout')
+})
+
 // Only target the dedicated Compose simulation on localhost.
 test('登录后定位峰值、设备和目标，退出后拒绝查询', async ({ page, request }, info) => {
   const errors: string[] = []

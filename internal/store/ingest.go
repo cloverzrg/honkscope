@@ -1,9 +1,11 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 
 	"github.com/cloverzrg/honkscope/internal/honk"
 )
@@ -38,37 +40,65 @@ func (s *Store) Status(now int64) ([]Status, error) {
 	return result, nil
 }
 
+type Incident struct {
+	Kind, Message                             string
+	Started, LastFailure, Failures, Recovered int64
+}
+
+func (s *Store) Incidents(ctx context.Context, now int64) ([]Incident, error) {
+	events := []Incident{}
+	err := s.db.WithContext(ctx).Raw(`SELECT kind,started,last_failure,failures,message,recovered
+    FROM incidents WHERE recovered=0 OR recovered>=?
+    ORDER BY (recovered=0) DESC, recovered DESC, last_failure DESC LIMIT 100`, now-SummaryTTL).Scan(&events).Error
+	return events, err
+}
+
 func (s *Store) Failure(kind string, ts int64, cause error) error {
 	state := "error"
 	if errors.Is(cause, honk.ErrUnsupported) {
 		state = "unsupported"
 	}
-	return s.transaction(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO jobs(kind,attempt,state,message) VALUES (?,?,?,?)
+	var failures int64
+	err := s.transaction(func(tx *sql.Tx) error {
+		result, err := tx.Exec(`INSERT INTO jobs(kind,attempt,state,message) VALUES (?,?,?,?)
       ON CONFLICT(kind) DO UPDATE SET attempt=excluded.attempt,state=excluded.state,message=excluded.message
-      WHERE jobs.attempt<=excluded.attempt`, kind, ts, state, cause.Error())
-		return err
+      WHERE jobs.attempt<excluded.attempt`, kind, ts, state, cause.Error())
+		if err != nil {
+			return err
+		}
+		if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+			return err
+		}
+		return tx.QueryRow(`INSERT INTO incidents(kind,started,last_failure,failures,message) VALUES(?,?,?,1,?)
+      ON CONFLICT(kind) WHERE recovered=0 DO UPDATE SET last_failure=excluded.last_failure,
+      failures=failures+1,message=excluded.message RETURNING failures`, kind, ts, ts, cause.Error()).Scan(&failures)
 	})
+	if err == nil && failures == 1 {
+		log.Printf("%s 采集失败 原因=%q", kind, cause.Error())
+	}
+	return err
 }
 
 func (s *Store) Save(j honk.Job, observed int64, f honk.Frame) error {
 	ts := observed / j.Seconds * j.Seconds
-	return s.transaction(func(tx *sql.Tx) error {
-		var last, active int64
+	var started, failures int64
+	err := s.transaction(func(tx *sql.Tx) error {
+		var last, attempt, active int64
+		var state string
 		var data []byte
-		err := tx.QueryRow("SELECT success,snapshot FROM jobs WHERE kind=?", j.Kind).Scan(&last, &data)
+		err := tx.QueryRow("SELECT success,attempt,state,snapshot FROM jobs WHERE kind=?", j.Kind).Scan(&last, &attempt, &state, &data)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		last = last / j.Seconds * j.Seconds
-		if ts <= last {
+		if observed < attempt || observed <= last {
 			return nil
 		}
 		count := len(f.Entries)
 		if j.Kind == "usage" {
+			// Hourly snapshots can be refreshed within the same five-minute slot.
 			count = 0
 			for _, h := range f.Hours {
-				if h.At < ts-SummaryTTL || h.At > ts {
+				if h.At < observed-SummaryTTL || h.At > observed {
 					continue
 				}
 				if _, err = tx.Exec(`INSERT INTO hours VALUES (?,?,?,?) ON CONFLICT(ts) DO UPDATE SET d=excluded.d,u=excluded.u,n=excluded.n
@@ -79,6 +109,10 @@ func (s *Store) Save(j honk.Job, observed int64, f honk.Frame) error {
 			}
 			data = nil
 		} else {
+			last = last / j.Seconds * j.Seconds
+			if ts <= last {
+				return nil
+			}
 			if last > 0 && ts-last < SummaryTTL {
 				var prev honk.Frame
 				if err = json.Unmarshal(data, &prev); err != nil {
@@ -95,6 +129,14 @@ func (s *Store) Save(j honk.Job, observed int64, f honk.Frame) error {
 				return err
 			}
 		}
+		if state == "error" || state == "unsupported" {
+			err = tx.QueryRow(`UPDATE incidents SET recovered=? WHERE kind=? AND recovered=0
+        RETURNING started,failures`, observed, j.Kind).Scan(&started, &failures)
+			// A database upgraded during an outage may only have the job status.
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
 		_, err = tx.Exec(`INSERT INTO jobs(kind,first,success,attempt,records,state,message,truncated,visibility,epoch,snapshot,active)
     VALUES(?,?,?,?,?,'ok','',?,?,?,?,?)
     ON CONFLICT(kind) DO UPDATE SET first=CASE WHEN jobs.first=0 THEN excluded.first ELSE jobs.first END,
@@ -103,6 +145,10 @@ func (s *Store) Save(j honk.Job, observed int64, f honk.Frame) error {
 			j.Kind, observed, observed, observed, count, f.Truncated, f.Visibility, f.Epoch, data, active)
 		return err
 	})
+	if err == nil && failures > 0 {
+		log.Printf("%s 采集恢复 失败次数=%d 持续=%ds", j.Kind, failures, observed-started)
+	}
+	return err
 }
 
 func plus(a, b honk.Values) honk.Values {

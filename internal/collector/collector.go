@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,22 +16,42 @@ type Source interface {
 	Fetch(context.Context, honk.Job) (honk.Frame, error)
 }
 
-func poll(ctx context.Context, s *store.Store, client Source, j honk.Job, ts int64) {
+// A successful usage request at the hour boundary can still lack the new bucket.
+func poll(ctx context.Context, s *store.Store, client Source, j honk.Job, ts int64) (missingHour bool) {
 	deadline, cancel := context.WithTimeout(ctx, time.Duration(min(12, j.Seconds))*time.Second)
 	defer cancel()
 	f, err := client.Fetch(deadline, j)
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	if err == nil {
 		if err = s.Save(j, ts, f); err == nil {
-			return
+			return j.Kind == "usage" && !slices.ContainsFunc(f.Hours, func(h honk.Hour) bool {
+				return h.At == ts/3600*3600
+			})
 		}
 		log.Printf("%s 存储失败 %v", j.Kind, err)
 		err = errors.New("数据库写入失败")
 	}
 	if err = s.Failure(j.Kind, ts, err); err != nil {
 		log.Printf("%s 状态写入失败 %v", j.Kind, err)
+	}
+	return j.Kind == "usage"
+}
+
+func collect(ctx context.Context, s *store.Store, client Source, j honk.Job, t time.Time) {
+	if !poll(ctx, s, client, j, t.Unix()) {
+		return
+	}
+	retry := t.Truncate(time.Hour).Add(30 * time.Second)
+	if !t.Before(retry) {
+		return
+	}
+	// Keep the retry on the usage worker and leave the next regular tick aligned.
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Until(retry)):
+		poll(ctx, s, client, j, time.Now().Unix())
 	}
 }
 
@@ -52,7 +73,7 @@ func Run(ctx context.Context, s *store.Store, client Source) {
 	var wg sync.WaitGroup
 	for _, j := range honk.Jobs {
 		wg.Go(func() {
-			loop(ctx, time.Duration(j.Seconds)*time.Second, func(t time.Time) { poll(ctx, s, client, j, t.Unix()) })
+			loop(ctx, time.Duration(j.Seconds)*time.Second, func(t time.Time) { collect(ctx, s, client, j, t) })
 		})
 	}
 	wg.Go(func() {

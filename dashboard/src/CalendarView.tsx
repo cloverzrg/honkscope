@@ -3,11 +3,11 @@ import { CalendarDays } from 'lucide-react'
 import { date, size, num, type CalendarData, type Day } from './api'
 
 const amount = (day: Day) => day.Down + day.Up
-const partial = (day: Day) => day.Partial > 0 || day.Samples < day.Expected
+const partial = (day: Day) => day.Partial > 0 || day.Samples + (day.Pending ? 1 : 0) < day.Expected
 function coverage(day: Day, filtered: boolean) {
-  if (!day.Samples) return filtered ? '无采样' : '未同步'
+  if (!day.Samples && !day.Pending) return filtered ? '缺少采样' : '未同步'
   const count = num(day.Samples) + ' / ' + num(day.Expected) + (filtered ? ' 次采样' : ' 小时')
-  return (partial(day) ? '不完整 · ' : '') + count
+  return (partial(day) ? '不完整 · ' : '') + (day.Pending ? '当前小时等待同步 · ' : '') + count
 }
 
 export default function CalendarView({ data, open }: { data: CalendarData; open: (d: Day) => void }) {
@@ -97,7 +97,7 @@ export default function CalendarView({ data, open }: { data: CalendarData; open:
                       title={description}
                       style={{ gridColumnStart: i ? undefined : offset + 1 }}
                       className={
-                        (!d.Samples ? 'missing' : partial(d) ? 'partial' : '') +
+                        (!d.Samples && !d.Pending ? 'missing' : partial(d) ? 'partial' : '') +
                         (d === active ? ' current' : '')
                       }
                       disabled={d.Until <= d.At}

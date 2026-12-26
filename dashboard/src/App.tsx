@@ -39,6 +39,7 @@ import {
   type Breakdown,
   type Filters,
   type History,
+  type Incident,
   type Point,
   type Range,
   type Session,
@@ -233,6 +234,7 @@ type Data = {
   calendar?: CalendarData
   report?: Breakdown
   history?: History
+  incidents?: Incident[]
 }
 const tabs = [
   ['traffic', '趋势与排行', ChartNoAxesCombined],
@@ -279,6 +281,7 @@ function useData(page: Page, range: Range, filters: Filters, tab: Tab, metric: M
           } else result.traffic = await get<Traffic>('traffic?' + params)
         }
         if (page === 'history') result.history = await get<History>('history')
+        if (page === 'status') result.incidents = await get<Incident[]>('incidents')
         if (page === 'dns' || page === 'rules') result.report = await get<Breakdown>(page + '?' + params)
         if (!ctrl.signal.aborted) {
           setData(result)
@@ -562,7 +565,9 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
             <Report data={view.report} dns={page === 'dns'} j={jobs[page === 'dns' ? 3 : 2]} />
           )}
           {view?.history && <Usage history={view.history} now={now} />}
-          {page === 'status' && view && <Collection jobs={jobs} zone={user.timezone} />}
+          {page === 'status' && view?.incidents && (
+            <Collection jobs={jobs} incidents={view.incidents} zone={user.timezone} />
+          )}
         </div>
       </main>
     </div>

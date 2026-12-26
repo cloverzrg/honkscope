@@ -3,7 +3,10 @@ package collector
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/cloverzrg/honkscope/internal/honk"
 	"github.com/cloverzrg/honkscope/internal/store"
@@ -37,5 +40,60 @@ func TestIndependentRecovery(t *testing.T) {
 	status, err = s.Status(1800000060)
 	if err != nil || status[3].State != "ok" || status[0].State != "stale" {
 		t.Fatal(status, err)
+	}
+}
+
+func TestUsageBoundaryRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		present, fail, cancel bool
+		want                  []int64
+	}{
+		{name: "missing", want: []int64{0, 30, 300}},
+		{name: "already synced", present: true, want: []int64{0, 300}},
+		{name: "recover on retry", fail: true, want: []int64{0, 30, 300}},
+		{name: "cancel retry", cancel: true, want: []int64{0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, err := store.Open(filepath.Join(t.TempDir(), "db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				hour := time.Now().Truncate(time.Hour).Add(time.Hour)
+				time.Sleep(time.Until(hour))
+				var got []int64
+				client := source(func(context.Context, honk.Job) (honk.Frame, error) {
+					sec := time.Now().Unix() - hour.Unix()
+					got = append(got, sec)
+					if sec == 0 && tc.fail {
+						return honk.Frame{}, honk.ErrAuth
+					}
+					if !tc.present && sec == 0 {
+						return honk.Frame{Hours: []honk.Hour{{At: hour.Unix() - 3600}}}, nil
+					}
+					return honk.Frame{Hours: []honk.Hour{{At: hour.Unix()}}}, nil
+				})
+				if tc.cancel {
+					time.AfterFunc(10*time.Second, cancel)
+				} else {
+					time.AfterFunc(301*time.Second, cancel)
+				}
+				j := honk.Jobs[4]
+				loop(ctx, time.Duration(j.Seconds)*time.Second, func(at time.Time) { collect(ctx, s, client, j, at) })
+				if !slices.Equal(got, tc.want) {
+					t.Fatalf("poll times %v, want %v", got, tc.want)
+				}
+				if tc.fail {
+					events, err := s.Incidents(t.Context(), time.Now().Unix())
+					if err != nil || len(events) != 1 || events[0].Recovered != hour.Unix()+30 {
+						t.Fatal(events, err)
+					}
+				}
+			})
+		})
 	}
 }

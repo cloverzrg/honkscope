@@ -212,6 +212,7 @@ type Day struct {
 	At, Until                  int64
 	Down, Up                   int64
 	Samples, Expected, Partial int64
+	Pending                    bool `json:",omitempty"`
 }
 type Calendar struct {
 	Filtered bool
@@ -244,6 +245,11 @@ func (s *Store) Calendar(ctx context.Context, now int64, loc *time.Location, f F
 		hours, err := hourly(db, c.Days[0].At)
 		if err != nil {
 			return c, err
+		}
+		// Only the current UTC hour can be pending. Earlier holes stay visible.
+		current := now / 3600 * 3600
+		if current >= midnight.Unix() && (len(hours) == 0 || hours[0].At < current) {
+			c.Days[len(c.Days)-1].Pending = true
 		}
 		byDay := map[int64]Period{}
 		for _, d := range daily(hours, loc) {

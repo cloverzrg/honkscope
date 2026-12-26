@@ -52,6 +52,10 @@ func New(s *store.Store, cfg Config) http.Handler {
 		jobs, err := s.Status(now)
 		respond(c, gin.H{"now": now, "jobs": jobs}, err)
 	})
+	api.GET("/incidents", func(c *gin.Context) {
+		events, err := s.Incidents(c.Request.Context(), time.Now().Unix())
+		respond(c, events, err)
+	})
 	api.GET("/history", func(c *gin.Context) {
 		h, err := s.History(c.Request.Context(), time.Now().Unix(), cfg.Location)
 		respond(c, h, err)

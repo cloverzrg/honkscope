@@ -1,9 +1,12 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,5 +168,98 @@ func TestIndependentJobs(t *testing.T) {
 	must(t, err)
 	if len(stats) != 5 || stats[4].State != "unsupported" || stats[3].State != "ok" {
 		t.Fatal(stats)
+	}
+}
+
+func TestIncidentLifecycle(t *testing.T) {
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	path := filepath.Join(t.TempDir(), "incidents.db")
+	s := openTest(t, path)
+	must(t, s.Save(out, base, frame("a", 10)))
+	must(t, s.Failure("out", base+5, honk.ErrAuth))
+	must(t, s.Failure("dns", base+6, honk.ErrUnsupported))
+	must(t, s.Close())
+	s = openTest(t, path)
+	must(t, s.Failure("out", base+15, honk.ErrFormat))
+	must(t, s.Failure("out", base+15, honk.ErrAuth)) // duplicate
+	must(t, s.Save(out, base+10, frame("a", 12)))    // older response cannot recover the incident
+	events, err := s.Incidents(t.Context(), base+15)
+	must(t, err)
+	want := Incident{Kind: "out", Started: base + 5, LastFailure: base + 15, Failures: 2, Message: honk.ErrFormat.Error()}
+	if len(events) != 2 || events[0] != want || events[1].Kind != "dns" {
+		t.Fatal(events)
+	}
+	// A failed commit must not close the incident or announce a recovery.
+	_, err = s.sql.Exec("CREATE TRIGGER fail_job BEFORE UPDATE ON jobs BEGIN SELECT RAISE(ABORT,'test failure'); END")
+	must(t, err)
+	if s.Save(out, base+20, frame("a", 15)) == nil {
+		t.Fatal("expected failed write")
+	}
+	events, err = s.Incidents(t.Context(), base+20)
+	must(t, err)
+	if events[0] != want || strings.Contains(logs.String(), "采集恢复") {
+		t.Fatal(events, logs.String())
+	}
+	_, err = s.sql.Exec("DROP TRIGGER fail_job")
+	must(t, err)
+	must(t, s.Save(out, base+20, frame("a", 15)))
+	must(t, s.Save(out, base+25, frame("a", 17)))
+	must(t, s.Failure("out", base+15, honk.ErrAuth))
+	want.Recovered = base + 20
+	events, err = s.Incidents(t.Context(), base+25)
+	must(t, err)
+	if len(events) != 2 || events[0].Kind != "dns" || events[1] != want ||
+		strings.Count(logs.String(), "out 采集失败") != 1 || strings.Count(logs.String(), "out 采集恢复") != 1 {
+		t.Fatal(events, logs.String())
+	}
+	must(t, s.Failure("out", base+30, honk.ErrAuth))
+	must(t, s.Prune(base+SummaryTTL+21))
+	events, err = s.Incidents(t.Context(), base+SummaryTTL+21)
+	must(t, err)
+	if len(events) != 2 || events[0].Started != base+30 || events[1].Kind != "dns" {
+		t.Fatal(events)
+	}
+	var count int
+	must(t, s.sql.QueryRow("SELECT count(*) FROM incidents").Scan(&count))
+	if count != 2 {
+		t.Fatal(count)
+	}
+}
+
+func TestUsageRetryAndPendingHour(t *testing.T) {
+	s := openTest(t, "")
+	hour := time.Date(2026, 5, 1, 2, 0, 0, 0, time.UTC).Unix()
+	day := func(ts int64) Day {
+		t.Helper()
+		c, err := s.Calendar(t.Context(), ts, time.UTC, Filters{})
+		must(t, err)
+		return c.Days[len(c.Days)-1]
+	}
+	f := honk.Frame{Hours: []honk.Hour{{At: hour - 7200, Values: honk.Values{Down: 12}}}}
+	must(t, s.Save(usage, hour, f))
+	if d := day(hour); !d.Pending || d.Expected != 3 || d.Samples != 1 {
+		t.Fatal(d)
+	}
+	f.Hours = append(f.Hours, honk.Hour{At: hour}) // valid zero in the new hour
+	must(t, s.Save(usage, hour+30, f))
+	f.Hours[1].Down = 101
+	must(t, s.Save(usage, hour+10, f)) // stale
+	must(t, s.Save(usage, hour+30, f)) // duplicate
+	if d := day(hour + 30); d.Pending || d.Samples != 2 || d.Expected != 3 || d.Down != 12 {
+		t.Fatal(d)
+	}
+	must(t, s.Save(usage, hour+300, f))
+	if d := day(hour + 300); d.Pending || d.Samples != 2 || d.Down != 113 {
+		t.Fatal(d)
+	}
+	if d := day(hour + 3600); !d.Pending || d.Samples != 2 || d.Expected != 4 {
+		t.Fatal(d)
+	}
+	c, err := s.Calendar(t.Context(), hour+3600, time.UTC, Filters{Include: Terms{Device: []string{"test"}}})
+	must(t, err)
+	if c.Days[89].Pending {
+		t.Fatal("connection samples cannot wait for usage sync")
 	}
 }

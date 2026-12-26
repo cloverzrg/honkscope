@@ -9,6 +9,7 @@ import {
   stateNames,
   type Breakdown,
   type History,
+  type Incident,
   type Job,
   type Period,
 } from './api'
@@ -146,7 +147,7 @@ export function Report({ data, j, dns }: { data: Breakdown; j: Job; dns: boolean
 function fillHours(rows: Period[], now: number) {
   const periods = new Map(rows.map((h) => [h.At, h]))
   const latest = Math.floor(now / 3600) * 3600
-  const oldest = rows[rows.length - 1]?.At ?? latest + 1
+  const oldest = rows[rows.length - 1]?.At ?? latest
   const result: Period[] = []
   for (let t = latest; t >= oldest; t -= 3600) {
     result.push(periods.get(t) ?? { At: t, Hours: 0, Down: 0, Up: 0, Connections: 0, Errors: 0 })
@@ -182,7 +183,7 @@ export function Usage({ history, now }: { history: History; now: number }) {
             date(p.At, hourly ? 'full' : 'day'),
             ...(p.Hours
               ? [size(p.Down), size(p.Up), size(p.Down + p.Up), num(p.Connections), p.Hours + ' 小时']
-              : ['—', '—', '—', '—', '缺失']),
+              : ['—', '—', '—', '—', p.At === Math.floor(now / 3600) * 3600 ? '等待同步' : '缺失']),
           ])}
         />
       </section>
@@ -227,7 +228,7 @@ export function Usage({ history, now }: { history: History; now: number }) {
   )
 }
 
-export function Collection({ jobs, zone }: { jobs: Job[]; zone: string }) {
+export function Collection({ jobs, incidents, zone }: { jobs: Job[]; incidents: Incident[]; zone: string }) {
   return (
     <>
       <section className="card report">
@@ -273,6 +274,24 @@ export function Collection({ jobs, zone }: { jobs: Job[]; zone: string }) {
             </div>
           ))}
         </div>
+      </section>
+      <section className="card report">
+        <div className="heading">
+          <h2>采集异常记录</h2>
+          <span className="fine">最近 100 条</span>
+        </div>
+        <Table
+          titles={['采集任务', '首次失败', '末次失败', '失败次数', '最近原因', '恢复时间']}
+          empty="暂无采集异常记录"
+          rows={incidents.map((event) => [
+            jobNames[event.Kind],
+            date(event.Started, 'full'),
+            date(event.LastFailure, 'full'),
+            num(event.Failures),
+            <span className="expr">{event.Message}</span>,
+            event.Recovered ? date(event.Recovered, 'full') : <span className="warn">尚未恢复</span>,
+          ])}
+        />
       </section>
       <section className="card report">
         <h2>

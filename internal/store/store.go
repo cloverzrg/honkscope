@@ -34,6 +34,12 @@ CREATE TABLE IF NOT EXISTS jobs(
  truncated INTEGER NOT NULL DEFAULT 0, visibility TEXT NOT NULL DEFAULT '', epoch TEXT NOT NULL DEFAULT '',
  snapshot BLOB, active INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS incidents(
+ id INTEGER PRIMARY KEY, kind TEXT NOT NULL, started INTEGER NOT NULL, last_failure INTEGER NOT NULL,
+ failures INTEGER NOT NULL, message TEXT NOT NULL, recovered INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS open_incident ON incidents(kind) WHERE recovered=0;
+CREATE INDEX IF NOT EXISTS expire_incidents ON incidents(recovered);
 CREATE TABLE IF NOT EXISTS series(
  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, outbound TEXT NOT NULL, device TEXT NOT NULL, target TEXT NOT NULL,
  label TEXT NOT NULL, version TEXT NOT NULL, last_used INTEGER NOT NULL, UNIQUE(kind,outbound,device,target,label,version)
@@ -115,7 +121,13 @@ func (s *Store) Prune(now int64) error {
 				}
 			}
 		}
-		for _, q := range []string{"DELETE FROM series WHERE last_used<?", "DELETE FROM hours WHERE ts<?", "DELETE FROM gaps WHERE end<?", "DELETE FROM archive WHERE ts<?"} {
+		for _, q := range []string{
+			"DELETE FROM series WHERE last_used<?",
+			"DELETE FROM hours WHERE ts<?",
+			"DELETE FROM gaps WHERE end<?",
+			"DELETE FROM archive WHERE ts<?",
+			"DELETE FROM incidents WHERE recovered>0 AND recovered<?",
+		} {
 			if _, err := tx.Exec(q, now-SummaryTTL); err != nil {
 				return err
 			}

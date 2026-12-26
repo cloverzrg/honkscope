@@ -40,7 +40,7 @@ func TestOfflineDashboard(t *testing.T) {
 		}
 		return w
 	}
-	endpoints := []string{"session", "traffic", "rules", "dns", "history", "status", "paths", "calendar", "options?field=domain"}
+	endpoints := []string{"session", "traffic", "rules", "dns", "history", "status", "incidents", "paths", "calendar", "options?field=domain"}
 	for _, p := range endpoints {
 		req("GET", p, "", 401)
 	}
@@ -52,6 +52,9 @@ func TestOfflineDashboard(t *testing.T) {
 	}
 	for _, p := range endpoints {
 		req("GET", p, "", 200)
+	}
+	if body := req("GET", "incidents", "", 200).Body.String(); !strings.Contains(body, honk.ErrAuth.Error()) || !strings.Contains(body, `"Failures":1`) {
+		t.Fatalf("missing incident: %s", body)
 	}
 	if strings.Contains(req("GET", "dns", "", 200).Body.String(), "\"Rows\":null") {
 		t.Fatal("empty DNS counters must be an array")

@@ -72,6 +72,14 @@ export interface Status {
   now: number
   jobs: Job[]
 }
+export interface Incident {
+  Kind: string
+  Message: string
+  Started: number
+  LastFailure: number
+  Failures: number
+  Recovered: number
+}
 export interface Period extends Values {
   At: number
   Hours: number
@@ -122,6 +130,7 @@ export interface Day {
   Samples: number
   Partial: number
   Expected: number
+  Pending?: boolean
 }
 export type CalendarData = { Filtered: boolean; Days: Day[] }
 export type Range = number | { from: number; to: number }

@@ -60,7 +60,10 @@ export default function Chart({
   const valid = segments(rows)
   const x = (i: number) => (rows.length === 1 ? 500 : (i / (rows.length - 1)) * 1000)
   const y = (i: number, k: Key) => 200 - (rate(rows[i], k) / max) * 197
-  const peak = rows.reduce((best, p, i) => (rate(p, 'Down') > rate(rows[best], 'Down') ? i : best), 0)
+  const peak = rows.reduce<Point | undefined>(
+    (best, p) => (p.Samples && (!best || rate(p, 'Down') > rate(best, 'Down')) ? p : best),
+    undefined,
+  )
   const label = r.Step < 60 ? 'hms' : r.Step >= 43200 ? 'day' : r.Step >= 900 ? 'short' : 'hm'
   const point = hover === null ? null : rows[hover]
   const pos = hover === null ? 0 : x(hover) / 10
@@ -192,7 +195,9 @@ export default function Chart({
                 left: (i ? (x(i - 1) + x(i)) / 20 : 0) + '%',
                 right: (i === rows.length - 1 ? 0 : 100 - (x(i) + x(i + 1)) / 20) + '%',
               }}
-              aria-label={date(p.At) + ' 下载 ' + size(p.Down) + ' 上传 ' + size(p.Up)}
+              aria-label={
+                date(p.At) + (p.Samples ? ' 下载 ' + size(p.Down) + ' 上传 ' + size(p.Up) : ' 缺少采样')
+              }
               onMouseEnter={() => setHover(i)}
               onMouseLeave={() => setHover(null)}
               onFocus={() => setHover(i)}
@@ -243,9 +248,9 @@ export default function Chart({
           <Maximize2 size={13} />
           {canZoom ? '点击曲线查看该时段的流量归属' : '当前为最小统计区间'}
         </span>
-        {valid.length > 0 && (
-          <button className="link" onClick={() => zoom(rows[peak])}>
-            下载峰值 {size(rate(rows[peak], 'Down'))}/s
+        {peak && (
+          <button className="link" onClick={() => zoom(peak)}>
+            下载峰值 {size(rate(peak, 'Down'))}/s
           </button>
         )}
       </div>

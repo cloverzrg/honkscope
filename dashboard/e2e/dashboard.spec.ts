@@ -259,6 +259,16 @@ test('排行可复制域名和 IP，IP 显示本地信息，可以筛选但不�
   await expect(fields('IPtoASN')).toHaveText(['ASNAS54113', '路由名称FASTLY', '机构Fastly, Inc.'])
   await expect(fastlyDetail).toBeInViewport({ ratio: 0.99 })
   await button('关闭 IP 信息').click()
+  const viewport = page.viewportSize()
+  if (viewport && test.info().project.name === 'desktop') {
+    await page.setViewportSize({ width: 1366, height: 480 })
+    await fastly.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    await fastly.click()
+    await expect(fastlyDetail).toBeInViewport({ ratio: 0.99 })
+    await expect(fastlyDetail.getByText('Fastly, Inc.', { exact: true })).toBeInViewport({ ratio: 1 })
+    await button('关闭 IP 信息').click()
+    await page.setViewportSize(viewport)
+  }
   const edgevana = button('查看 14.102.231.207 的 IP 信息')
   await expect(edgevana).toHaveText('新加坡 · Edgevana')
   await edgevana.click()

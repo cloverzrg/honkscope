@@ -46,11 +46,11 @@ make demo
 
 ### 本地 IP 信息
 
-目标是 IPv4 地址时，排行、站点明细、筛选列表和桑基图的目标提示会在同一行显示地区和可用的公司或运营商名称。国内优先显示城市，境外显示国家或地区。点击信息按钮查看完整记录。IP 地址可直接筛选，不展开子域名。IPv6 或未收录的地址保留原值。
+目标是 IPv4 或 IPv6 地址时，排行、站点明细、筛选列表和桑基图的目标提示会在同一行显示可用的地区和机构。纯真 IP 保留原来的地区与机构优先级；DB-IP 在纯真地区缺失时补充地理位置，IPtoASN 在机构缺失时补充 AS 编号和机构名称。信息按钮分别显示纯真 IP、DB-IP、IPtoASN 的原始结果；不同数据库的国家或地区有冲突时不拼接为同一地址。ASN 归属不等同于服务器实际地理位置。域名、未收录的地址保持原值。
 
-服务从 [metowolf/qqwry.dat](https://github.com/metowolf/qqwry.dat) 更新纯真 IP 库。启动时和每 24 小时检查一次，仅下载新版。查询在本地完成，不向外部发送目标 IP。更新失败时继续使用旧库，1 小时后重试。可在「采集状态」查看来源和本地数据版本。
+服务从 [metowolf/qqwry.dat](https://github.com/metowolf/qqwry.dat) 更新纯真 IP 库，从 [sapics/ip-location-db](https://github.com/sapics/ip-location-db) 获取 [DB-IP 城市库](https://db-ip.com/db/download/ip-to-city-lite)（DB-IP.com，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）与 [IPtoASN](https://iptoasn.com/) ASN 库（[PDDL](https://opendatacommons.org/licenses/pddl/1-0/)）。启动时及每 24 小时检查更新，按文件大小与 SHA-256 校验，仅替换有效的新文件。三份补充库独立于纯真更新；失败时继续使用各自旧库，1 小时后重试。查询完全在本地完成，不向外部发送目标 IP。「采集状态」显示各库版本与更新状态。
 
-离线部署时，可将发布页的 `qqwry.dat` 放到 SQLite 文件所在目录（默认 `data/`），然后重启服务。没有可用数据库时，流量统计和查询仍正常工作。
+离线部署时，可将发布页的 `qqwry.dat`、`dbip-city-ipv4.mmdb`、`dbip-city-ipv6.mmdb`、`iptoasn-asn.mmdb` 放到 SQLite 文件所在目录（默认 `data/`），然后重启服务。任一库缺失不影响其他库或流量统计。
 
 ## 用 Docker Compose 部署
 

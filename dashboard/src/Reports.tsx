@@ -295,7 +295,7 @@ export function Collection({ status, incidents, zone }: { status: Status; incide
             ))}
         </div>
         <p className="fine mt-3">
-          本地 IPv4 库 ·{' '}
+          本地 IP 库 ·{' '}
           <a
             className="underline underline-offset-2"
             href="https://github.com/metowolf/qqwry.dat"
@@ -308,6 +308,15 @@ export function Collection({ status, incidents, zone }: { status: Status; incide
           {ipDatabase.Version || (ipDatabase.Failed ? '尚未下载' : '加载中…')}
           {ipDatabase.Failed ? <span className="warn"> · 更新失败，稍后重试</span> : ' · 每日检查更新'}
         </p>
+        {ipDatabase.Sources?.map((source) => (
+          <p key={source.Name} className="fine mt-1">
+            <a className="underline underline-offset-2" href="https://github.com/sapics/ip-location-db" target="_blank" rel="noreferrer">
+              {({ 'dbip-city-ipv4.mmdb': 'DB-IP IPv4', 'dbip-city-ipv6.mmdb': 'DB-IP IPv6', 'iptoasn-asn.mmdb': 'IPtoASN' } as Record<string, string>)[source.Name] || source.Name}
+            </a>
+            {' · '}{source.Version || (source.Failed ? '尚未下载' : '加载中…')}
+            {source.Failed ? <span className="warn"> · 更新失败，稍后重试</span> : ' · 每日检查更新'}
+          </p>
+        ))}
       </section>
       <section className="card report">
         <div className="heading">

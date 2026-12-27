@@ -687,6 +687,11 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
           {page === 'status' && view?.incidents && (
             <Collection status={view.status} incidents={view.incidents} zone={user.timezone} />
           )}
+          <footer className="fine mt-3">
+            IP 地理数据：<a className="underline underline-offset-2" href="https://db-ip.com/" target="_blank" rel="noreferrer">DB-IP.com</a>
+            {' · '}
+            <a className="underline underline-offset-2" href="https://iptoasn.com/" target="_blank" rel="noreferrer">IPtoASN</a>
+          </footer>
         </div>
       </main>
     </div>

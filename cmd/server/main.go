@@ -57,6 +57,7 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second}
 	var wg sync.WaitGroup
 	wg.Go(func() { cfg.IPInfo.Run(ctx, filepath.Join(filepath.Dir(dbPath), "qqwry.dat")) })
+	wg.Go(func() { cfg.IPInfo.RunMMDB(ctx, filepath.Dir(dbPath)) })
 	wg.Go(func() { collector.Run(ctx, s, client) })
 	wg.Go(func() {
 		log.Printf("HonkScope 启动 %s/dashboard/", server.Addr)

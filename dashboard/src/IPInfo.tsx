@@ -2,6 +2,11 @@ import { useId } from 'react'
 import { Info, X } from 'lucide-react'
 
 function locationLabel(region: string, organization: string) {
+  if (/^[A-Z]{2}(,|$)/.test(region)) {
+    const [code, province, city] = region.split(',')
+    if (code === 'CN' && (city || province)) return city || province
+    return new Intl.DisplayNames(['zh-CN'], { type: 'region' }).of(code) || code
+  }
   const [country, province, city] = region.split(/\s*[-–—]\s*/)
   if (country === 'IANA') {
     if (organization.includes('局域网')) return '内网'
@@ -15,10 +20,11 @@ function locationLabel(region: string, organization: string) {
 
 export default function IPInfo({ ip, info }: { ip: string; info: string }) {
   const id = useId()
-  const [region, organization = ''] = info.split(' · ')
+  const [summary, ...sources] = info.split('\n')
+  const [region, organization = ''] = summary.split(' · ')
   const location = locationLabel(region, organization)
   const company = organization.replace(/\s*(?:anycast\s*)?(?:公共)?DNS(?:服务器)?$/i, '') || organization
-  const label = region === 'IANA' ? location + ' · IANA' : company ? location + ' · ' + company : location
+  const label = region === 'IANA' ? location + ' · IANA' : [location, company].filter(Boolean).join(' · ')
   return (
     <>
       <button
@@ -44,7 +50,8 @@ export default function IPInfo({ ip, info }: { ip: string; info: string }) {
             <X />
           </button>
         </div>
-        <p>{info}</p>
+        <p>{summary}</p>
+        {sources.map((source, index) => <p key={index}>{source}</p>)}
       </div>
     </>
   )

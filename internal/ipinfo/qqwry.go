@@ -1,4 +1,4 @@
-// Package ipinfo looks up destination IPv4 addresses in a local QQWry snapshot.
+// Package ipinfo looks up destination IP addresses in local database snapshots.
 package ipinfo
 
 import (
@@ -90,13 +90,13 @@ func (db *database) field(pos int) (string, int) {
 	return s, next
 }
 
-func (db *database) lookup(name string) string {
+func (db *database) lookupFields(name string) (string, string) {
 	if db == nil {
-		return ""
+		return "", ""
 	}
 	addr, err := netip.ParseAddr(name)
 	if err != nil || !addr.Unmap().Is4() {
-		return ""
+		return "", ""
 	}
 	octets := addr.As4()
 	ip := binary.BigEndian.Uint32(octets[:])
@@ -104,18 +104,16 @@ func (db *database) lookup(name string) string {
 		return le.Uint32(db.index[i*7:]) > ip
 	}) - 1
 	if i < 0 || i == len(db.index)/7-1 {
-		return ""
+		return "", ""
 	}
 	pos := offset(db.index[i*7+4:])
 	if ip > le.Uint32(db.records[pos:]) {
-		return ""
+		return "", ""
 	}
-	region, company := db.record(pos + 4)
-	if region == "" {
-		return company
-	}
-	if company == "" || region == company {
-		return region
-	}
-	return region + " · " + company
+	return db.record(pos + 4)
+}
+
+func (db *database) lookup(name string) string {
+	region, company := db.lookupFields(name)
+	return joinLabel(region, company)
 }

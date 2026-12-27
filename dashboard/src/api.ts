@@ -78,7 +78,7 @@ export interface Job {
 export interface Status {
   now: number
   jobs: Job[]
-  ipDatabase: { Version: string; Failed: boolean }
+  ipDatabase: { Version: string; Failed: boolean; Sources?: { Name: string; Version: string; Failed: boolean }[] }
 }
 export interface Incident {
   Kind: string

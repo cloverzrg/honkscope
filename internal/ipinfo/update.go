@@ -26,15 +26,17 @@ const (
 type Library struct {
 	current atomic.Pointer[database]
 	failed  atomic.Bool
+	mmdb    mmdbCatalog
 }
 
 type Status struct {
 	Version string
 	Failed  bool
+	Sources []SourceStatus
 }
 
 func (l *Library) Status() Status {
-	s := Status{Failed: l.failed.Load()}
+	s := Status{Failed: l.failed.Load(), Sources: l.mmdb.status()}
 	if db := l.current.Load(); db != nil {
 		s.Version = db.version
 	}
@@ -42,7 +44,7 @@ func (l *Library) Status() Status {
 }
 
 func (l *Library) Lookup(name string) string {
-	return l.current.Load().lookup(name)
+	return l.lookupAll(name)
 }
 
 func (l *Library) load(path string) error {

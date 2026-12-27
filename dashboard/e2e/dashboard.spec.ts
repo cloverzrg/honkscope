@@ -230,6 +230,8 @@ test('排行可复制域名和 IP，IP 显示本地信息，可以筛选但不�
       r.TargetInfo['203.0.113.2'] = '美国-加利福尼亚州-山景城 · 示例公司'
       r.Targets.push({ Name: '203.0.113.2', Down: 11, Up: 2 })
       r.Targets.push({ Name: '2001:db8::5', Down: 10, Up: 1 })
+      r.TargetInfo['146.75.44.158'] = '瑞典 · AS54113,FASTLY - Fastly, Inc.\n纯真 IP：瑞典\nDB-IP：US,California,Los Angeles\nIPtoASN：AS54113,FASTLY - Fastly, Inc.'
+      r.Targets.push({ Name: '146.75.44.158', Down: 9, Up: 1 })
     }
     await route.fulfill({ response, json: r })
   })
@@ -238,6 +240,14 @@ test('排行可复制域名和 IP，IP 显示本地信息，可以筛选但不�
   const rank = page.locator('.rank-target .rank').filter({ hasText: ip })
   await expect(rank.locator('.ip-info')).toHaveText('杭州 · 阿里巴巴')
   await expect(button('查看 203.0.113.2 的 IP 信息')).toHaveText('美国 · 示例公司')
+  const fastly = button('查看 146.75.44.158 的 IP 信息')
+  await expect(fastly).toHaveText('瑞典 · AS54113,FASTLY - Fastly, Inc.')
+  await fastly.click()
+  const fastlyDetail = page.getByRole('dialog', { name: 'IP 信息' })
+  await expect(fastlyDetail).toContainText('纯真 IP：瑞典')
+  await expect(fastlyDetail).toContainText('DB-IP：US,California,Los Angeles')
+  await expect(fastlyDetail).toContainText('IPtoASN：AS54113,FASTLY - Fastly, Inc.')
+  await button('关闭 IP 信息').click()
   expect(await rank.locator('.ip-info span').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   const domain = page.locator('.rank-target .rank[title="example.org"]')
   expect(await rank.evaluate((el) => el.clientHeight)).toBe(await domain.evaluate((el) => el.clientHeight))

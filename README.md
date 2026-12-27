@@ -46,7 +46,7 @@ make demo
 
 ### 本地 IP 信息
 
-目标是 IPv4 或 IPv6 地址时，排行、站点明细、筛选列表和桑基图的目标提示会在同一行显示可用的地区和机构。纯真 IP 保留原来的地区与机构优先级；DB-IP 在纯真地区缺失时补充地理位置，IPtoASN 在机构缺失时仅补充机构名称（列表不显示 ASN 编号及路由简称）。信息按钮分别显示纯真 IP、DB-IP、IPtoASN 的完整原始结果（包括 ASN 编号，无数据时标记暂无记录）；不同数据库的国家或地区有冲突时不拼接为同一地址。ASN 归属不等同于服务器实际地理位置。域名、未收录的地址保持原值。
+目标是 IPv4 或 IPv6 地址时，排行、站点明细、筛选列表和桑基图的目标提示会在同一行显示可用的地区和机构。纯真 IP 保留原来的地区与机构优先级；DB-IP 在纯真地区缺失时补充地理位置，IPtoASN 在机构缺失时仅补充机构名称（列表不显示 ASN 编号及路由简称）。信息按钮不重复聚合结果，按来源分别展示纯真 IP 的地区与机构、DB-IP 的国家/地区代码及州省城市、IPtoASN 的 ASN 编号、路由名称（可区分时）与机构；无数据时标记暂无记录；不同数据库的国家或地区有冲突时不拼接为同一地址。ASN 归属不等同于服务器实际地理位置。域名、未收录的地址保持原值。
 
 服务从 [metowolf/qqwry.dat](https://github.com/metowolf/qqwry.dat) 更新纯真 IP 库，从 [sapics/ip-location-db](https://github.com/sapics/ip-location-db) 获取 [DB-IP 城市库](https://db-ip.com/db/download/ip-to-city-lite)（DB-IP.com，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）与 [IPtoASN](https://iptoasn.com/) ASN 库（[PDDL](https://opendatacommons.org/licenses/pddl/1-0/)）。启动时及每 24 小时检查更新，按文件大小与 SHA-256 校验，仅替换有效的新文件。三份补充库独立于纯真更新；失败时继续使用各自旧库，1 小时后重试。查询完全在本地完成，不向外部发送目标 IP。「采集状态」显示各库版本与更新状态。
 

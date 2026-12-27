@@ -96,13 +96,7 @@ func (c *mmdbCatalog) lookup(addr netip.Addr) (city string, asn string) {
 	}
 	var place cityRecord
 	if source.lookup(addr, &place) && place.Country != "" {
-		parts := []string{place.Country}
-		for _, s := range []string{place.Region, place.City} {
-			if s = strings.TrimSpace(s); s != "" {
-				parts = append(parts, s)
-			}
-		}
-		city = strings.Join(parts, ",")
+		city = cityLabel(place)
 	}
 	var network asnRecord
 	if c.asn.lookup(addr, &network) && network.Number != 0 {
@@ -112,6 +106,12 @@ func (c *mmdbCatalog) lookup(addr netip.Addr) (city string, asn string) {
 		}
 	}
 	return
+}
+
+// Preserve the empty province slot when a city is present so the detailed
+// display can distinguish province from city.
+func cityLabel(place cityRecord) string {
+	return strings.TrimRight(strings.Join([]string{place.Country, strings.TrimSpace(place.Region), strings.TrimSpace(place.City)}, ","), ",")
 }
 
 // IPtoASN's organization field often includes an uppercase BGP name followed
@@ -158,9 +158,13 @@ func formatLookup(region, company, city, asn string) string {
 		}
 		return name + "：" + value
 	}
+	qqwry := region
+	if company != "" {
+		qqwry += " · " + company
+	}
 	return strings.Join([]string{
 		summary,
-		source("纯真 IP", joinLabel(region, company)),
+		source("纯真 IP", qqwry),
 		source("DB-IP", city),
 		source("IPtoASN", asn),
 	}, "\n")

@@ -26,6 +26,9 @@ func TestFormatLookup(t *testing.T) {
 		{"", "", "", "", ""},
 		{"瑞典", "", "", "", "瑞典\n纯真 IP：瑞典\nDB-IP：暂无记录\nIPtoASN：暂无记录"},
 		{"美国", "CloudFlare节点", "US,California", "AS13335,CLOUDFLARENET - Cloudflare, Inc.", "美国 · CloudFlare节点\n纯真 IP：美国 · CloudFlare节点\nDB-IP：US,California\nIPtoASN：AS13335,CLOUDFLARENET - Cloudflare, Inc."},
+		{"", "Example", "", "", " · Example\n纯真 IP： · Example\nDB-IP：暂无记录\nIPtoASN：暂无记录"},
+		{"新加坡", "新加坡", "", "", "新加坡\n纯真 IP：新加坡 · 新加坡\nDB-IP：暂无记录\nIPtoASN：暂无记录"},
+		{"", "", "SG,,Singapore", "", "SG,,Singapore\n纯真 IP：暂无记录\nDB-IP：SG,,Singapore\nIPtoASN：暂无记录"},
 		{"瑞典", "", "", "AS54113", "瑞典\n纯真 IP：瑞典\nDB-IP：暂无记录\nIPtoASN：AS54113"},
 		{"", "", "", "AS54113", "\n纯真 IP：暂无记录\nDB-IP：暂无记录\nIPtoASN：AS54113"},
 		{"", "", "", "AS1234,Acme - Division", " · Acme - Division\n纯真 IP：暂无记录\nDB-IP：暂无记录\nIPtoASN：AS1234,Acme - Division"},
@@ -38,6 +41,22 @@ func TestFormatLookup(t *testing.T) {
 	for _, name := range []string{"8.8.8.8", "2606:4700:4700::1111", "example.org"} {
 		if got := lib.Lookup(name); got != "" {
 			t.Errorf("empty catalog lookup %s = %q", name, got)
+		}
+	}
+}
+
+func TestCityLabel(t *testing.T) {
+	for _, tc := range []struct {
+		place cityRecord
+		want  string
+	}{
+		{cityRecord{Country: "SG", City: "Singapore"}, "SG,,Singapore"},
+		{cityRecord{Country: "SG", Region: "Singapore"}, "SG,Singapore"},
+		{cityRecord{Country: "SG"}, "SG"},
+		{cityRecord{Country: "US", Region: "California", City: "Los Angeles"}, "US,California,Los Angeles"},
+	} {
+		if got := cityLabel(tc.place); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
 		}
 	}
 }

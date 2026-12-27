@@ -1560,7 +1560,9 @@ button.ip-info {
 }
 .ip-detail {
   position: fixed;
-  width: min(280px, 90vw);
+  width: min(320px, 90vw);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   margin: auto;
   padding: 10px 14px 14px;
   color: var(--text);
@@ -1571,9 +1573,34 @@ button.ip-info {
   text-align: left;
   box-shadow: 0 6px 24px #17140f24;
 }
-.ip-detail p {
-  margin-top: 4px;
+.ip-source {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.ip-source h3 {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0 0 6px;
+  color: var(--text);
+}
+.ip-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.ip-fields > div {
+  display: contents;
+}
+.ip-fields dt, .ip-no-record {
   color: var(--muted);
+}
+.ip-fields dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 @supports (position-area: bottom) {
   .ip-detail {

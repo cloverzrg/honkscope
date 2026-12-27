@@ -1,13 +1,10 @@
-import { useEffect, useState } from 'react'
 import {
   ArrowDownLeft,
   ArrowLeft,
   ArrowUpRight,
   Ban,
-  Check,
   ChevronRight,
   CircleAlert,
-  Copy,
   Filter,
   Globe2,
   Laptop,
@@ -16,6 +13,7 @@ import {
 } from 'lucide-react'
 import {
   num,
+  siteType,
   size,
   toggleTerm,
   type Term,
@@ -25,6 +23,8 @@ import {
   type Traffic,
 } from './api'
 import { ListCard } from './Traffic'
+import CopyTarget from './CopyTarget'
+import IPInfo from './IPInfo'
 import Modal from './Modal'
 import useNarrow from './useNarrow'
 
@@ -41,50 +41,6 @@ type Props = {
   paginate: (page: number) => void
   change: (next: Filters) => void
   pick: (term: Term) => void
-}
-
-function CopyTarget({ name }: { name: string }) {
-  const [state, setState] = useState<'copied' | 'manual'>()
-  useEffect(() => {
-    if (state !== 'copied') return
-    const timer = window.setTimeout(() => setState(undefined), 1800)
-    return () => clearTimeout(timer)
-  }, [state])
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(name)
-      setState('copied')
-    } catch {
-      // Clipboard writes may be unavailable on a local HTTP deployment.
-      setState('manual')
-    }
-  }
-  return (
-    <>
-      <button
-        className="icon copy-target"
-        title={state === 'copied' ? '已复制' : '复制完整目标'}
-        aria-label={(state === 'copied' ? '已复制 ' : '复制 ') + name}
-        onClick={copy}
-      >
-        {state === 'copied' ? <Check className="good" /> : <Copy />}
-      </button>
-      {state === 'manual' && (
-        <Modal className="picker card" label="手动复制" close={() => setState(undefined)}>
-          <div className="picker-body">
-            <div className="heading">
-              <h2>手动复制</h2>
-              <button className="icon" aria-label="关闭" onClick={() => setState(undefined)}>
-                <X />
-              </button>
-            </div>
-            <p className="fine">浏览器无法直接写入剪贴板，请复制下方内容。</p>
-            <input aria-label="完整目标" readOnly value={name} onFocus={(e) => e.currentTarget.select()} />
-          </div>
-        </Modal>
-      )}
-    </>
-  )
 }
 
 function SiteActions({ site, filters, change }: { site: Site } & Pick<Props, 'filters' | 'change'>) {
@@ -110,12 +66,6 @@ function SiteActions({ site, filters, change }: { site: Site } & Pick<Props, 'fi
   )
 }
 
-function siteType(name: string) {
-  if (name === '未知目标') return '未知'
-  if (name.includes(':') || /^\d+(\.\d+){3}$/.test(name)) return 'IP'
-  return ''
-}
-
 export default function Sites({
   r,
   filters,
@@ -132,6 +82,7 @@ export default function Sites({
 }: Props) {
   const narrow = useNarrow()
   const { site } = inspector
+  const siteInfo = site && siteType(site.value) === 'IP' && r.TargetInfo?.[site.value]
   const grouped = displayed.group && !displayed.expand
   const down = displayed.sort === 'down'
   const metric = down ? 'Down' : 'Up'
@@ -165,6 +116,7 @@ export default function Sites({
             <>
               <div className="scope-title">
                 <strong>{site.value}</strong>
+                {siteInfo && <IPInfo ip={site.value} info={siteInfo} />}
                 {!pending && <span className="fine">{num(r.DeviceCount)} 台设备</span>}
               </div>
               <SiteActions site={site} filters={filters} change={change} />
@@ -258,6 +210,7 @@ export default function Sites({
                   {r.Targets.map((row) => {
                     const name = row.Name
                     const kind = siteType(name)
+                    const info = kind === 'IP' && r.TargetInfo?.[name]
                     const canExpand = grouped && !kind
                     const field = canExpand ? 'domain' : 'target'
                     const selected = site?.field === field && site.value === name
@@ -276,7 +229,7 @@ export default function Sites({
                                 <ChevronRight />
                               </button>
                             )}
-                            {kind === 'IP' && <span className="subtle">IP</span>}
+                            {grouped && kind && <span className="icon invisible" aria-hidden="true" />}
                             <button
                               className="inspect-site"
                               aria-pressed={selected}
@@ -287,6 +240,7 @@ export default function Sites({
                             >
                               {name}
                             </button>
+                            {info && <IPInfo ip={name} info={info} />}
                             {kind !== '未知' && <CopyTarget name={name} />}
                           </div>
                         </td>

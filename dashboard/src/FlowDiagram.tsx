@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import useNarrow from './useNarrow'
+import IPInfo from './IPInfo'
 import { ArrowLeftRight, GitFork } from 'lucide-react'
-import { num, size, type Term, type FlowMap, type FlowPath, type Metric } from './api'
+import { num, siteType, size, type Term, type FlowMap, type FlowPath, type Metric } from './api'
 
 type Column = 'Device' | 'Out' | 'Target'
 type Node = { name: string; field: Column; total: number; top: number; height: number; color: string }
@@ -121,10 +122,12 @@ export default function FlowDiagram({ data, metric, setMetric, outFirst, reverse
   const labelFor = (node: Node) => deviceIP(node) || nameOf(node.name)
   const matches = (n: Node) => n.field === focus?.field && n.name === focus.name
   const active = columns.flat().find(matches)
+  const info = active?.field === 'Target' && siteType(active.name) === 'IP' && data.TargetInfo?.[active.name]
   const select = (node: Node) => {
+    const target = group && !siteType(node.name) ? 'domain' : 'target'
     if (node.name)
       pick({
-        field: node.field === 'Device' ? 'device' : node.field === 'Out' ? 'out' : group ? 'domain' : 'target',
+        field: node.field === 'Device' ? 'device' : node.field === 'Out' ? 'out' : target,
         value: node.name,
         exclude: false,
         ip: deviceIP(node),
@@ -169,6 +172,7 @@ export default function FlowDiagram({ data, metric, setMetric, outFirst, reverse
             <strong>
               {titles[active.field]} · {labelFor(active)}
             </strong>
+            {info && <IPInfo ip={active.name} info={info} />}
             <span>{describe(active.total)}</span>
             {active.name && (
               <button className="link" onClick={() => select(active)}>

@@ -11,13 +11,18 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react'
-import { api, toggleTerm, Unauthorized, type Field, type Filters, type Term } from './api'
+import { api, siteType, toggleTerm, Unauthorized, type Field, type Filters, type Term } from './api'
 import Modal from './Modal'
+import IPInfo from './IPInfo'
 
 const labels = { device: '设备', out: '出站', target: '原始目标', domain: '主域名', keyword: '域名关键词' }
 const icons = { device: Laptop, out: Route, target: Globe2, domain: Globe2, keyword: Search }
 
-type Option = { Name: string; IP?: string }
+type Option = { Name: string; IP?: string; IPInfo?: string }
+
+function matchesField(term: Term, field: Field) {
+  return term.field === field || (field === 'domain' && term.field === 'target' && !!siteType(term.value))
+}
 
 interface Props {
   filters: Filters
@@ -40,9 +45,10 @@ function Picker({
   const search = input.trim()
   const keyword = field === 'keyword'
   const options = result?.search === search ? result.rows : undefined
-  const chosen = terms.filter((t) => t.field === field)
+  const chosen = terms.filter((t) => matchesField(t, field))
   const select = (value: string, exclude: boolean, ip?: string) => {
-    setTerms(toggleTerm(terms, { field, value, exclude, ip }))
+    const key = field === 'domain' && siteType(value) ? 'target' : field
+    setTerms(toggleTerm(terms, { field: key, value, exclude, ip }))
     if (keyword) setInput('')
   }
   useEffect(() => {
@@ -118,11 +124,11 @@ function Picker({
           {!keyword && !options?.length && !error && (
             <p className="fine">{options ? '没有匹配项' : '正在搜索…'}</p>
           )}
-          {choices.map(({ Name: value, IP: ip }) => {
+          {choices.map(({ Name: value, IP: ip, IPInfo: info }) => {
             const picked = chosen.find((t) => t.value === value)
             return (
               <div key={value} className="choice">
-                <span title={ip || value}>
+                <div className={info ? 'flex items-center gap-1' : ''} title={ip || value}>
                   {ip && ip !== value ? (
                     <>
                       {ip}
@@ -131,7 +137,8 @@ function Picker({
                   ) : (
                     value
                   )}
-                </span>
+                  {info && <IPInfo ip={value} info={info} />}
+                </div>
                 <button aria-pressed={picked?.exclude === false} onClick={() => select(value, false, ip)}>
                   <Check size={14} />
                   包含
@@ -145,7 +152,7 @@ function Picker({
           })}
         </div>
         <div className="heading">
-          <button className="link" onClick={() => setTerms(terms.filter((t) => t.field !== field))}>
+          <button className="link" onClick={() => setTerms(terms.filter((t) => !matchesField(t, field)))}>
             清空此项
           </button>
           {terms.length > 64 && <span className="warn">最多 64 项</span>}
@@ -216,7 +223,7 @@ export default function FiltersBar(props: Props & { sort?: boolean; fields?: Fie
       <div className="condition-row">
         {fields.map((key) => {
           const Icon = icons[key]
-          const count = terms.filter((t) => t.field === key).length
+          const count = terms.filter((t) => matchesField(t, key)).length
           return (
             <button
               className="date-btn"

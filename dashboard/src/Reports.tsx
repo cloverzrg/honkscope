@@ -13,6 +13,7 @@ import {
   type Incident,
   type Job,
   type Period,
+  type Status,
 } from './api'
 
 function Table({
@@ -242,7 +243,8 @@ export function Usage({ history, now }: { history: History; now: number }) {
   )
 }
 
-export function Collection({ jobs, incidents, zone }: { jobs: Job[]; incidents: Incident[]; zone: string }) {
+export function Collection({ status, incidents, zone }: { status: Status; incidents: Incident[]; zone: string }) {
+  const { jobs, ipDatabase } = status
   return (
     <>
       <section className="card report">
@@ -292,6 +294,20 @@ export function Collection({ jobs, incidents, zone }: { jobs: Job[]; incidents: 
               </div>
             ))}
         </div>
+        <p className="fine mt-3">
+          本地 IPv4 库 ·{' '}
+          <a
+            className="underline underline-offset-2"
+            href="https://github.com/metowolf/qqwry.dat"
+            target="_blank"
+            rel="noreferrer"
+          >
+            纯真 IP（metowolf/qqwry.dat）
+          </a>
+          {' · '}
+          {ipDatabase.Version || (ipDatabase.Failed ? '尚未下载' : '加载中…')}
+          {ipDatabase.Failed ? <span className="warn"> · 更新失败，稍后重试</span> : ' · 每日检查更新'}
+        </p>
       </section>
       <section className="card report">
         <div className="heading">

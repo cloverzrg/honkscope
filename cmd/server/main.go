@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/cloverzrg/honkscope/internal/collector"
 	"github.com/cloverzrg/honkscope/internal/handler"
 	"github.com/cloverzrg/honkscope/internal/honk"
+	"github.com/cloverzrg/honkscope/internal/ipinfo"
 	"github.com/cloverzrg/honkscope/internal/store"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
@@ -42,16 +44,19 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s, err := store.Open(env("DB_PATH", "data/honkscope.db"))
+	dbPath := env("DB_PATH", "data/honkscope.db")
+	s, err := store.Open(dbPath)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer s.Close()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	cfg.IPInfo = &ipinfo.Library{}
 	server := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:3070"), Handler: handler.New(s, cfg),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second}
 	var wg sync.WaitGroup
+	wg.Go(func() { cfg.IPInfo.Run(ctx, filepath.Join(filepath.Dir(dbPath), "qqwry.dat")) })
 	wg.Go(func() { collector.Run(ctx, s, client) })
 	wg.Go(func() {
 		log.Printf("HonkScope 启动 %s/dashboard/", server.Addr)

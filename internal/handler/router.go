@@ -2,12 +2,14 @@ package handler
 
 import (
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
 	"time"
 
 	"github.com/cloverzrg/honkscope/internal/dashboard"
+	"github.com/cloverzrg/honkscope/internal/ipinfo"
 	"github.com/cloverzrg/honkscope/internal/store"
 	"github.com/gin-gonic/gin"
 )
@@ -16,6 +18,7 @@ type Config struct {
 	Username, Password string
 	Secure             bool
 	Location           *time.Location
+	IPInfo             *ipinfo.Library
 }
 
 func fail(c *gin.Context, status int, msg string) { c.AbortWithStatusJSON(status, gin.H{"error": msg}) }
@@ -28,6 +31,9 @@ func respond(c *gin.Context, v any, err error) {
 }
 
 func New(s *store.Store, cfg Config) http.Handler {
+	if cfg.IPInfo == nil {
+		cfg.IPInfo = &ipinfo.Library{}
+	}
 	r := gin.New()
 	_ = r.SetTrustedProxies(nil)
 	r.Use(gin.Recovery(), func(c *gin.Context) {
@@ -50,7 +56,7 @@ func New(s *store.Store, cfg Config) http.Handler {
 	api.GET("/status", func(c *gin.Context) {
 		now := time.Now().Unix()
 		jobs, err := s.Status(now)
-		respond(c, gin.H{"now": now, "jobs": jobs}, err)
+		respond(c, gin.H{"now": now, "jobs": jobs, "ipDatabase": cfg.IPInfo.Status()}, err)
 	})
 	api.GET("/incidents", func(c *gin.Context) {
 		events, err := s.Incidents(c.Request.Context(), time.Now().Unix())
@@ -67,6 +73,18 @@ func New(s *store.Store, cfg Config) http.Handler {
 			return
 		}
 		d, err := s.Options(c.Request.Context(), field, search)
+		if field == "target" || field == "domain" {
+			type option struct {
+				store.Option
+				IPInfo string `json:",omitempty"`
+			}
+			options := make([]option, len(d))
+			for i, item := range d {
+				options[i] = option{item, cfg.IPInfo.Lookup(item.Name)}
+			}
+			respond(c, options, err)
+			return
+		}
 		respond(c, d, err)
 	})
 	for _, kind := range []string{"traffic", "paths", "calendar", "rules", "dns"} {
@@ -97,7 +115,19 @@ func New(s *store.Store, cfg Config) http.Handler {
 					return
 				}
 				d, err := s.Paths(c.Request.Context(), now, q, metric)
-				respond(c, d, err)
+				info := map[string]string{}
+				for _, path := range d.Paths {
+					if _, seen := info[path.Target]; seen {
+						continue
+					}
+					if label := cfg.IPInfo.Lookup(path.Target); label != "" {
+						info[path.Target] = label
+					}
+				}
+				respond(c, struct {
+					store.FlowMap
+					TargetInfo map[string]string
+				}{d, info}, err)
 				return
 			}
 			if kind == "traffic" {
@@ -110,7 +140,7 @@ func New(s *store.Store, cfg Config) http.Handler {
 					return
 				}
 				q.Expand = c.Query("expand")
-				if q.Expand != "" && (!filters.Group || !validTerm(q.Expand)) {
+				if _, ipErr := netip.ParseAddr(q.Expand); q.Expand != "" && (!filters.Group || !validTerm(q.Expand) || ipErr == nil) {
 					fail(c, 400, "无效的主域名")
 					return
 				}
@@ -122,7 +152,16 @@ func New(s *store.Store, cfg Config) http.Handler {
 					return
 				}
 				d, e := s.Traffic(c.Request.Context(), now, q)
-				respond(c, d, e)
+				info := map[string]string{}
+				for _, target := range d.Targets {
+					if label := cfg.IPInfo.Lookup(target.Name); label != "" {
+						info[target.Name] = label
+					}
+				}
+				respond(c, struct {
+					store.Traffic
+					TargetInfo map[string]string
+				}{d, info}, e)
 				return
 			}
 			d, e := s.Breakdown(c.Request.Context(), now, q, kind)

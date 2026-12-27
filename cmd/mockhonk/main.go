@@ -24,7 +24,7 @@ type object = map[string]any
 
 const epoch = "2026-01-01T00:00:00Z"
 
-var connections = []struct {
+var connections = [...]struct {
 	out, target string
 	device      int
 	weight      float64
@@ -33,13 +33,14 @@ var connections = []struct {
 	{"Direct", "updates.example.net", 18, 8}, {"Direct", "cloud.example.org", 28, 3}, {"Direct", "", 31, 1.3},
 	{"Proxy", "video.example.net", 29, 5}, {"Proxy", "files.example.org", 23, 2}, {"Streaming", "media.example.org", 36, 3},
 	{"Final", "images.example.net", 29, 2}, {"Direct", "backup.example.net", 36, 0.9}, {"Proxy", "git.example.org", 18, 0.5},
+	{"Direct", "223.5.5.5", 28, 0.7},
 }
 var names = []string{"Final", "Direct", "Proxy", "Streaming"}
 
 // A repeating pattern with independent peaks and a known cumulative integral.
 const cycle = 720
 
-var curves [12][cycle + 1]int64
+var curves [len(connections)][cycle + 1]int64
 
 func init() {
 	for i, x := range connections {

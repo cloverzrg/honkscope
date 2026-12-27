@@ -51,6 +51,7 @@ export interface Traffic extends Span {
   Outbounds: Row[]
   Devices: Row[]
   Targets: Row[]
+  TargetInfo: Record<string, string>
   Comparable: boolean
   DeviceCount: number
   TargetCount: number
@@ -77,6 +78,7 @@ export interface Job {
 export interface Status {
   now: number
   jobs: Job[]
+  ipDatabase: { Version: string; Failed: boolean }
 }
 export interface Incident {
   Kind: string
@@ -108,6 +110,11 @@ export type Field = 'out' | 'device' | 'target' | 'domain' | 'keyword'
 export type Term = { field: Field; value: string; exclude: boolean; ip?: string }
 export type Tab = 'sites' | 'traffic' | 'paths' | 'calendar'
 export type Site = { field: 'domain' | 'target'; value: string }
+export function siteType(name: string) {
+  if (name === '未知目标') return '未知'
+  if (name.includes(':') || /^\d+(\.\d+){3}$/.test(name)) return 'IP'
+  return ''
+}
 export type Inspector = { site: Site | null; page: number }
 export type Metric = 'down' | 'up' | 'total'
 export type Filters = {
@@ -128,6 +135,7 @@ export interface FlowPath {
 export interface FlowMap extends Span {
   Paths: FlowPath[]
   DeviceIPs: Record<string, string>
+  TargetInfo: Record<string, string>
   Selected: Values
   FlowStats: Coverage
 }

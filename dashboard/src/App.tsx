@@ -685,7 +685,7 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
           )}
           {view?.history && <Usage history={view.history} now={now} />}
           {page === 'status' && view?.incidents && (
-            <Collection jobs={jobs} incidents={view.incidents} zone={user.timezone} />
+            <Collection status={view.status} incidents={view.incidents} zone={user.timezone} />
           )}
         </div>
       </main>

@@ -16,6 +16,7 @@ import {
   num,
   size,
   outLabel,
+  siteType,
   type Term,
   type Filters,
   type Job,
@@ -24,6 +25,8 @@ import {
   type Traffic,
 } from './api'
 import Chart, { ActiveChart, Spark } from './Chart'
+import CopyTarget from './CopyTarget'
+import IPInfo from './IPInfo'
 
 const colors = ['var(--Down)', 'var(--Up)', 'var(--blue)', 'var(--sand)', '#9883be', '#65acbd']
 type Selector = 'out' | 'device' | 'target'
@@ -130,6 +133,7 @@ function Metrics({ r, jobs, live, filters }: { r: Traffic; jobs: Job[]; live: bo
 
 export function ListCard({
   field,
+  targetInfo,
   rows = [],
   filters,
   pick,
@@ -149,6 +153,7 @@ export function ListCard({
   expand?: Props['expand']
   paginate?: Props['paginate']
   field: Selector
+  targetInfo?: Traffic['TargetInfo']
   rows: Row[]
   filters: Filters
   pick: Props['pick']
@@ -162,7 +167,6 @@ export function ListCard({
   overview?: boolean
 }) {
   const grouped = field === 'target' && filters.group && !filters.expand
-  const dimension = grouped ? 'domain' : field
   const metric = filters.sort === 'down' ? 'Down' : 'Up'
   const total = rows.reduce((a, b) => a + b[metric], 0)
   return (
@@ -219,9 +223,13 @@ export function ListCard({
           <div className="list-scroll" key={page}>
             {rows.slice(0, limit).map((v, i) => {
               const ip = field === 'device' && v.IP !== v.Name ? v.IP : undefined
+              const kind = field === 'target' && siteType(v.Name)
+              const dimension = grouped && !kind ? 'domain' : field
+              const info = kind === 'IP' && targetInfo?.[v.Name]
               return (
                 <div key={v.Name} className="rank-item">
-                  {grouped && (
+                  {grouped && kind && <span className="icon invisible" aria-hidden="true" />}
+                  {dimension === 'domain' && (
                     <button
                       className="icon"
                       title={'展开 ' + v.Name}
@@ -231,9 +239,8 @@ export function ListCard({
                       <ChevronRight />
                     </button>
                   )}
-                  <button
+                  <div
                     className={`rank ${filters.terms.some((t) => t.field === dimension && !t.exclude && t.value === v.Name) ? 'selected' : ''}`}
-                    onClick={() => pick({ field: dimension, value: v.Name, exclude: false, ip })}
                     title={overview ? '查看 ' + v.Name + ' 的站点' : ip || v.Name}
                   >
                     <div className="row-main">
@@ -242,10 +249,15 @@ export function ListCard({
                       ) : (
                         <span className="index">{100 * page + i + 1}</span>
                       )}
-                      <div className="min-w-0">
-                        <div className="truncate">{ip || v.Name}</div>
+                      <button
+                        className="rank-pick"
+                        onClick={() => pick({ field: dimension, value: v.Name, exclude: false, ip })}
+                      >
+                        <span className="block truncate">{ip || v.Name}</span>
                         {ip && <small>{v.Name}</small>}
-                      </div>
+                      </button>
+                      {info && <IPInfo ip={v.Name} info={info} />}
+                      {field === 'target' && kind !== '未知' && <CopyTarget name={v.Name} />}
                     </div>
                     <span>{size(v.Down, 1)}</span>
                     <span>{size(v.Up, 1)}</span>
@@ -264,7 +276,7 @@ export function ListCard({
                         }}
                       />
                     )}
-                  </button>
+                  </div>
                 </div>
               )
             })}
@@ -403,6 +415,7 @@ export default function TrafficView({
           <ListCard
             {...lists}
             rows={r.Targets}
+            targetInfo={r.TargetInfo}
             field="target"
             title={filters.group && !filters.expand ? '主域名排行' : '目标排行'}
             expand={expand}

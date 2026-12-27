@@ -744,7 +744,7 @@ nav .warn-dot {
   gap: 18px;
 }
 .ranks.three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.4fr);
 }
 .three .ranking {
   padding: 19px 16px;
@@ -823,6 +823,7 @@ nav .warn-dot {
   text-align: center;
 }
 .rank-line {
+  pointer-events: none;
   position: absolute;
   left: 6px;
   bottom: 1px;
@@ -1467,7 +1468,7 @@ input {
   font-size: 13px;
   padding: 8px 2px;
 }
-.choice span {
+.choice > div {
   overflow-wrap: anywhere;
 }
 .choice small {
@@ -1493,6 +1494,94 @@ input {
 }
 .rank-item .rank {
   min-width: 0;
+}
+.rank-target :is(.rank, .row-head) {
+  grid-template-columns: minmax(0, 1fr) repeat(2, 65px);
+  padding-inline: 2px;
+}
+.rank-target .rank-item > .icon {
+  min-width: 24px;
+  width: 24px;
+}
+.rank-target .row-main {
+  gap: 5px;
+}
+.row-main .copy-target {
+  position: relative;
+  margin-left: auto;
+  min-width: 24px;
+  min-height: 24px;
+  width: 24px;
+  height: 24px;
+  color: var(--fine);
+}
+.row-main .copy-target svg {
+  width: 14px;
+  height: 14px;
+}
+.rank-pick {
+  min-width: 0;
+  text-align: left;
+}
+/* Extend the primary action across the row, leaving the other buttons independent. */
+.rank-pick::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+button.ip-info {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  height: 28px;
+  min-width: 0;
+  max-width: 18em;
+  color: var(--fine);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.ip-info span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ip-info:hover {
+  color: var(--brand);
+}
+.row-main:has(.ip-info) .rank-pick {
+  flex-shrink: 0;
+  max-width: calc(100% - 72px);
+}
+.row-main .ip-info {
+  height: 24px;
+  min-width: 14px;
+}
+.ip-detail {
+  position: fixed;
+  width: min(280px, 90vw);
+  margin: auto;
+  padding: 10px 14px 14px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  box-shadow: 0 6px 24px #17140f24;
+}
+.ip-detail p {
+  margin-top: 4px;
+  color: var(--muted);
+}
+@supports (position-area: bottom) {
+  .ip-detail {
+    inset: auto;
+    margin: 4px;
+    position-area: bottom;
+    position-try-fallbacks: flip-block, bottom span-left, top span-left, bottom span-right, top span-right;
+  }
 }
 .back-domain {
   max-width: 100%;
@@ -1593,10 +1682,14 @@ input {
 .site-name .icon svg {
   width: 15px;
 }
-.site-name .subtle {
-  font-size: 10px;
-  padding: 2px 5px;
-  margin-left: 4px;
+.site-name:has(.ip-info) .inspect-site {
+  flex: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.site-name .copy-target {
+  margin-left: auto;
 }
 .inspect-site {
   padding: 6px 4px;
@@ -1645,8 +1738,9 @@ input {
   font-size: 14px;
   overflow-wrap: anywhere;
 }
-.scope-title span {
+.scope-title > span {
   flex-shrink: 0;
+  margin-left: auto;
 }
 .site-actions {
   gap: 14px;
@@ -1977,14 +2071,33 @@ input {
   .site-scroll tr > :nth-child(2) {
     text-align: left;
   }
-  .site-name .subtle {
-    margin-left: 8px;
-  }
   .day-summary {
     position: sticky;
     top: 4px;
     z-index: 1;
     border: 1px solid var(--line);
+  }
+}
+@media (max-width: 520px) {
+  .rank-target :is(.rank, .row-head) {
+    grid-template-columns: minmax(0, 1fr) repeat(2, 54px);
+    gap: 2px;
+  }
+  .rank-target :is(.list-scroll, .row-head) {
+    margin-inline: -12px;
+  }
+  .rank-target .row-head {
+    width: auto;
+  }
+  .rank-target .row-main {
+    gap: 3px;
+  }
+  .row-main .ip-info {
+    gap: 3px;
+    font-size: 11px;
+  }
+  .row-main:has(.ip-info) .rank-pick {
+    max-width: calc(100% - 59px);
   }
 }
 @media (max-width: 360px) {

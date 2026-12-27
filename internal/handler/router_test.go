@@ -63,6 +63,8 @@ func TestOfflineDashboard(t *testing.T) {
 	req("GET", "traffic?device=a&device=b&excludeOut=Direct&group=domain&keyword=VidEO", "", 200)
 	req("GET", "traffic?out=Proxy&deviceForDomain=example.org", "", 200)
 	req("GET", "traffic?group=domain&expand=example.org&deviceForTarget=files.example.org", "", 200)
+	req("GET", "traffic?group=domain&expand=198.51.100.17", "", 400)
+	req("GET", "traffic?group=domain&expand=2001:db8::5", "", 400)
 	for _, query := range []string{"deviceForDomain=", "deviceForTarget=%00", "deviceForDomain=a&deviceForTarget=b", "deviceForTarget=a&deviceForTarget=b"} {
 		req("GET", "traffic?"+query, "", 400)
 	}

@@ -216,6 +216,69 @@ test('登录后定位峰值、设备和目标，退出后拒绝查询', async ({
   expect(errors).toEqual([])
 })
 
+test('排行可复制域名和 IP，IP 显示本地信息，可以筛选但不能展开', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://127.0.0.1:13070' })
+  await page.request.post('/api/dashboard/login', { data: { username: 'demo', password: 'demo' } })
+  const ip = '198.51.100.17'
+  const label = '中国–浙江–杭州–西湖区 · 阿里巴巴anycast公共DNS'
+  // Keep this test independent of the initial GitHub download.
+  await page.route('**/api/dashboard/traffic?*', async (route) => {
+    const response = await route.fetch()
+    const r = await response.json()
+    r.TargetInfo[ip] = label
+    if (!new URL(route.request().url()).searchParams.has('target')) {
+      r.TargetInfo['203.0.113.2'] = '美国-加利福尼亚州-山景城 · 示例公司'
+      r.Targets.push({ Name: '203.0.113.2', Down: 11, Up: 2 })
+      r.Targets.push({ Name: '2001:db8::5', Down: 10, Up: 1 })
+    }
+    await route.fulfill({ response, json: r })
+  })
+  await page.goto('./#analysis')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const rank = page.locator('.rank-target .rank').filter({ hasText: ip })
+  await expect(rank.locator('.ip-info')).toHaveText('杭州 · 阿里巴巴')
+  await expect(button('查看 203.0.113.2 的 IP 信息')).toHaveText('美国 · 示例公司')
+  expect(await rank.locator('.ip-info span').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  const domain = page.locator('.rank-target .rank[title="example.org"]')
+  expect(await rank.evaluate((el) => el.clientHeight)).toBe(await domain.evaluate((el) => el.clientHeight))
+  const copyOffsets = await page.locator('.rank-target .copy-target').evaluateAll((buttons) =>
+    buttons.map((button) => Math.round(button.getBoundingClientRect().left)),
+  )
+  expect(new Set(copyOffsets).size).toBe(1)
+  await expect(rank.locator('.row-main > button').last()).toHaveClass(/copy-target/)
+  for (const name of ['example.org', ip, '2001:db8::5']) {
+    await button('复制 ' + name).click()
+    await expect(button('已复制 ' + name)).toBeVisible()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(name)
+  }
+  await expect(page.locator('.chip')).toHaveCount(0)
+  await rank.locator('.ip-info').click()
+  const detail = page.getByRole('dialog', { name: 'IP 信息' })
+  await expect(detail).toContainText(label)
+  await expect(detail).toBeInViewport({ ratio: 0.99 })
+  await expect(page.locator('.chip')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(detail).toHaveCount(0)
+  await expect(page.locator('.rank-target')).toContainText('2001:db8::5')
+  await expect(button('展开 ' + ip)).toHaveCount(0)
+  await expect(button('展开 2001:db8::5')).toHaveCount(0)
+  await expect(button('展开 example.org')).toBeVisible()
+  await rank.locator('.rank-pick').click()
+  await expect(button('移除原始目标 ' + ip)).toBeVisible()
+  await expect(page.locator('.rank-target .rank')).toHaveCount(1)
+  await button('站点明细').click()
+  await expect(page.locator('.site-name .ip-info')).toHaveText('杭州 · 阿里巴巴')
+  await page.locator('.site-name .ip-info').click()
+  await expect(detail).toContainText(label)
+  await button('关闭 IP 信息').click()
+  await expect(button('展开 ' + ip)).toHaveCount(0)
+  await page.locator('.inspect-site').click()
+  await expect(page.locator('.device-scope .ip-info')).toHaveText('杭州 · 阿里巴巴')
+  await expect(page.locator('.rank-device .rank')).toHaveCount(1)
+  await page.unrouteAll({ behavior: 'wait' })
+  await page.request.post('/api/dashboard/logout')
+})
+
 test('点击主域名时保留排行和滚动位置，查询失败后可以原地重试', async ({ page }, info) => {
   if (info.project.name === 'desktop') await page.setViewportSize({ width: 1280, height: 760 })
   await page.request.post('/api/dashboard/login', { data: { username: 'demo', password: 'demo' } })

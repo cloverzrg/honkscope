@@ -231,6 +231,7 @@ export default function Sites({
                             )}
                             {grouped && kind && <span className="icon invisible" aria-hidden="true" />}
                             <button
+                              data-copy-value
                               className="inspect-site"
                               aria-pressed={selected}
                               title={'查看 ' + name + ' 的来源设备'}

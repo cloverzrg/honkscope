@@ -253,7 +253,7 @@ export function ListCard({
                         className="rank-pick"
                         onClick={() => pick({ field: dimension, value: v.Name, exclude: false, ip })}
                       >
-                        <span className="block truncate">{ip || v.Name}</span>
+                        <span data-copy-value className="block truncate">{ip || v.Name}</span>
                         {ip && <small>{v.Name}</small>}
                       </button>
                       {info && <IPInfo ip={v.Name} info={info} />}

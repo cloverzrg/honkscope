@@ -1,47 +1,49 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, X } from 'lucide-react'
-import Modal from './Modal'
+import { Check, CircleAlert, Copy } from 'lucide-react'
+
+// HTTP dashboards may lack the Clipboard API. Leave the address selected if
+// the browser also refuses the copy command, without opening a dialog.
+function copySelection(button: HTMLButtonElement, name: string) {
+  const source = button.parentElement?.querySelector('[data-copy-value]')
+  const selection = window.getSelection()
+  if (!selection || !source || source.textContent !== name) return false
+  try {
+    selection.selectAllChildren(source)
+    if (selection.toString() !== name || !document.execCommand('copy')) return false
+    selection.removeAllRanges()
+    return true
+  } catch {
+    return false
+  }
+}
 
 export default function CopyTarget({ name }: { name: string }) {
-  const [state, setState] = useState<'copied' | 'manual'>()
+  const [state, setState] = useState<'copied' | 'failed'>()
   useEffect(() => {
-    if (state !== 'copied') return
+    if (!state) return
     const timer = window.setTimeout(() => setState(undefined), 1800)
     return () => clearTimeout(timer)
   }, [state])
-  async function copy() {
+
+  async function copy(button: HTMLButtonElement) {
     try {
       await navigator.clipboard.writeText(name)
       setState('copied')
     } catch {
-      // Clipboard writes may be unavailable on a local HTTP deployment.
-      setState('manual')
+      setState(copySelection(button, name) ? 'copied' : 'failed')
     }
   }
+
+  const label = state === 'copied' ? '已复制' : state === 'failed' ? '复制失败' : '复制'
   return (
-    <>
-      <button
-        className="icon copy-target"
-        title={state === 'copied' ? '已复制' : '复制完整目标'}
-        aria-label={(state === 'copied' ? '已复制 ' : '复制 ') + name}
-        onClick={copy}
-      >
-        {state === 'copied' ? <Check className="good" /> : <Copy />}
-      </button>
-      {state === 'manual' && (
-        <Modal className="picker card" label="手动复制" close={() => setState(undefined)}>
-          <div className="picker-body">
-            <div className="heading">
-              <h2>手动复制</h2>
-              <button className="icon" aria-label="关闭" onClick={() => setState(undefined)}>
-                <X />
-              </button>
-            </div>
-            <p className="fine">浏览器无法直接写入剪贴板，请复制下方内容。</p>
-            <input aria-label="完整目标" readOnly value={name} onFocus={(e) => e.currentTarget.select()} />
-          </div>
-        </Modal>
-      )}
-    </>
+    <button
+      type="button"
+      className="icon copy-target"
+      title={state === 'failed' ? '自动复制失败，请手动复制地址' : label}
+      aria-label={label + ' ' + name}
+      onClick={(event) => copy(event.currentTarget)}
+    >
+      {state === 'copied' ? <Check className="good" /> : state === 'failed' ? <CircleAlert className="warn" /> : <Copy />}
+    </button>
   )
 }

@@ -279,6 +279,36 @@ test('排行可复制域名和 IP，IP 显示本地信息，可以筛选但不�
   await page.request.post('/api/dashboard/logout')
 })
 
+test('剪贴板受限时尝试复制原文，失败时保留选区且不弹窗', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://127.0.0.1:13070' })
+  await page.request.post('/api/dashboard/login', { data: { username: 'demo', password: 'demo' } })
+  await page.goto('./#analysis')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const ip = '198.51.100.17'
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+  })
+  await button('复制 ' + ip).click()
+  await expect(button('已复制 ' + ip)).toBeVisible()
+  expect(await page.evaluate(() => {
+    Reflect.deleteProperty(navigator, 'clipboard')
+    return navigator.clipboard.readText()
+  })).toBe(ip)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.chip')).toHaveCount(0)
+
+  await button('站点明细').click()
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException('Denied', 'NotAllowedError') }
+    document.execCommand = () => false
+  })
+  await button('复制 example.org').click()
+  await expect(button('复制失败 example.org')).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('example.org')
+  await page.request.post('/api/dashboard/logout')
+})
+
 test('点击主域名时保留排行和滚动位置，查询失败后可以原地重试', async ({ page }, info) => {
   if (info.project.name === 'desktop') await page.setViewportSize({ width: 1280, height: 760 })
   await page.request.post('/api/dashboard/login', { data: { username: 'demo', password: 'demo' } })

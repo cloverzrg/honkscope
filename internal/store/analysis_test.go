@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -137,6 +138,62 @@ func TestCrossAnalysis(t *testing.T) {
 	must(t, err)
 	if r.Selected.Down != 3 {
 		t.Fatal(r.Selected)
+	}
+}
+
+func TestDeviceInspector(t *testing.T) {
+	s := openTest(t, "")
+	f := honk.Frame{Epoch: "1", Entries: map[string]honk.Entry{}}
+	must(t, s.Save(flows, base, f))
+	for i, p := range []Path{
+		{"NAS", "Proxy", "files.example.org", 11, 4},
+		{"NAS", "Proxy", "cdn.example.org", 3, 8},
+		{"Phone", "Proxy", "cdn.example.org", 7, 2},
+		{"Phone", "Proxy", "other.net", 31, 3},
+		{"Phone", "Direct", "files.example.org", 41, 5},
+		{"PC", "Proxy", "2001:db8::1", 2, 1},
+	} {
+		f.Entries[fmt.Sprint(i)] = honk.Entry{
+			Series: honk.Series{Device: p.Device, Out: p.Out, Target: p.Target},
+			Values: honk.Values{Down: p.Down, Up: p.Up},
+		}
+	}
+	must(t, s.Save(flows, base+5, f))
+	for _, tc := range []struct {
+		domain, target, expand, exclude string
+		group                           bool
+		count                           int
+		device                          string
+		down                            int64
+	}{
+		{"example.org", "", "", "", true, 2, "NAS", 14},
+		{"example.org", "", "", "cdn", false, 1, "NAS", 11},
+		{"", "files.example.org", "example.org", "", true, 1, "NAS", 11},
+		{"", "cdn.example.org", "", "", true, 2, "Phone", 7},
+		{"", "2001:db8::1", "", "", false, 1, "PC", 2},
+		{"", "files.example.org", "", "files", true, 0, "", 0},
+		{"absent.net", "", "", "", true, 0, "", 0},
+	} {
+		q := Query{From: base, To: base + 5, Expand: tc.expand, Filters: Filters{
+			Group: tc.group, Include: Terms{Out: []string{"Proxy"}},
+		}}
+		if tc.exclude != "" {
+			q.Filters.Exclude.Keyword = []string{tc.exclude}
+		}
+		before, err := s.Traffic(t.Context(), base+5, q)
+		must(t, err)
+		q.DeviceForDomain, q.DeviceForTarget = tc.domain, tc.target
+		q.DevicePage = 42
+		after, err := s.Traffic(t.Context(), base+5, q)
+		must(t, err)
+		if after.DeviceCount != tc.count || len(after.Devices) != tc.count ||
+			(tc.count > 0 && (after.Devices[0].Name != tc.device || after.Devices[0].Down != tc.down)) {
+			t.Fatal(tc, after.Devices)
+		}
+		after.Devices, after.DeviceCount = before.Devices, before.DeviceCount
+		if !reflect.DeepEqual(before, after) {
+			t.Fatal("device inspection changed other traffic data", tc)
+		}
 	}
 }
 

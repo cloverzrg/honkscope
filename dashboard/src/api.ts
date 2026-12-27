@@ -104,8 +104,11 @@ export interface History {
   Gaps: Archive[]
 }
 export type Field = 'out' | 'device' | 'target' | 'domain' | 'keyword'
-export type Term = { field: Field; value: string; exclude: boolean }
-export type Tab = 'traffic' | 'paths' | 'calendar'
+// ip is display-only. Keep the device identity in value for filtering.
+export type Term = { field: Field; value: string; exclude: boolean; ip?: string }
+export type Tab = 'sites' | 'traffic' | 'paths' | 'calendar'
+export type Site = { field: 'domain' | 'target'; value: string }
+export type Inspector = { site: Site | null; page: number }
 export type Metric = 'down' | 'up' | 'total'
 export type Filters = {
   terms: Term[]
@@ -186,6 +189,7 @@ export const stateNames: Record<string, string> = {
   unsupported: '不支持',
   stale: '更新延迟',
 }
+export const healthy = (j: Job) => j.State === 'ok' && !j.Truncated
 
 export class Unauthorized extends Error {}
 export async function api<T>(path: string, data?: object, signal?: AbortSignal): Promise<T> {

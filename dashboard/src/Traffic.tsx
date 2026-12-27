@@ -16,7 +16,7 @@ import {
   num,
   size,
   outLabel,
-  type Field,
+  type Term,
   type Filters,
   type Job,
   type Point,
@@ -25,7 +25,7 @@ import {
 } from './api'
 import Chart, { ActiveChart, Spark } from './Chart'
 
-const colors = ['#dc7957', '#41978b', '#6889c8', '#d5a453', '#9883be', '#65acbd']
+const colors = ['var(--Down)', 'var(--Up)', 'var(--blue)', 'var(--sand)', '#9883be', '#65acbd']
 type Selector = 'out' | 'device' | 'target'
 interface Props {
   r: Traffic
@@ -33,7 +33,7 @@ interface Props {
   jobs: Job[]
   analysis: boolean
   live: boolean
-  pick: (k: Field, v: string) => void
+  pick: (term: Term) => void
   expand: (name: string) => void
   paginate: (k: Selector, n: number) => void
   zoom: (p: Point) => void
@@ -128,7 +128,7 @@ function Metrics({ r, jobs, live, filters }: { r: Traffic; jobs: Job[]; live: bo
   )
 }
 
-function ListCard({
+export function ListCard({
   field,
   rows = [],
   filters,
@@ -138,6 +138,9 @@ function ListCard({
   icon: Icon,
   count,
   action,
+  description,
+  placeholder,
+  overview = false,
   page = 0,
   expand,
   paginate,
@@ -154,20 +157,28 @@ function ListCard({
   icon: LucideIcon
   count?: number
   action?: React.ReactNode
+  description?: React.ReactNode
+  placeholder?: string
+  overview?: boolean
 }) {
   const grouped = field === 'target' && filters.group && !filters.expand
   const dimension = grouped ? 'domain' : field
   const metric = filters.sort === 'down' ? 'Down' : 'Up'
   const total = rows.reduce((a, b) => a + b[metric], 0)
   return (
-    <section className="card ranking">
+    <section className={`card ranking rank-${field}`}>
       <div className="heading">
         <h2>
           <Icon size={17} />
           {title}
         </h2>
-        {action ?? <span className="fine">{count ?? rows.length} 项</span>}
+        {action ?? (
+          <span className="fine">
+            {count ?? rows.length} {field === 'device' ? '台' : '项'}
+          </span>
+        )}
       </div>
+      {description}
       {field === 'target' && filters.expand && (
         <button className="link back-domain" onClick={() => expand?.('')}>
           <ArrowLeft size={14} />
@@ -175,7 +186,7 @@ function ListCard({
         </button>
       )}
       {!rows.length ? (
-        <div className="blank">没有匹配的流量记录</div>
+        <div className="blank">{placeholder ?? '没有匹配的流量记录'}</div>
       ) : (
         <>
           {field === 'out' && total > 0 && (
@@ -183,7 +194,8 @@ function ListCard({
               {rows.map((v, i) => (
                 <button
                   key={v.Name}
-                  onClick={() => pick(field, v.Name)}
+                  onClick={() => pick({ field, value: v.Name, exclude: false })}
+                  aria-label={v.Name + ' · ' + size(v[metric])}
                   title={v.Name + ' · ' + size(v[metric])}
                   style={{ width: (v[metric] / total) * 100 + '%', background: colors[i % colors.length] }}
                 />
@@ -202,10 +214,11 @@ function ListCard({
             </span>
             <span>下载</span>
             <span>上传</span>
+            {overview && <span>下载占比</span>}
           </div>
           <div className="list-scroll">
             {rows.slice(0, limit).map((v, i) => {
-              const ip = field === 'device' && v.IP && v.IP !== v.Name
+              const ip = field === 'device' && v.IP !== v.Name ? v.IP : undefined
               return (
                 <div key={v.Name} className="rank-item">
                   {grouped && (
@@ -220,8 +233,8 @@ function ListCard({
                   )}
                   <button
                     className={`rank ${filters.terms.some((t) => t.field === dimension && !t.exclude && t.value === v.Name) ? 'selected' : ''}`}
-                    onClick={() => pick(dimension, v.Name)}
-                    title={v.Name}
+                    onClick={() => pick({ field: dimension, value: v.Name, exclude: false, ip })}
+                    title={overview ? '查看 ' + v.Name + ' 的站点' : ip || v.Name}
                   >
                     <div className="row-main">
                       {field === 'out' ? (
@@ -230,16 +243,25 @@ function ListCard({
                         <span className="index">{100 * page + i + 1}</span>
                       )}
                       <div className="min-w-0">
-                        <div className="truncate">{ip ? v.IP : v.Name}</div>
+                        <div className="truncate">{ip || v.Name}</div>
                         {ip && <small>{v.Name}</small>}
                       </div>
                     </div>
                     <span>{size(v.Down, 1)}</span>
                     <span>{size(v.Up, 1)}</span>
+                    {overview && (
+                      <span className="out-share">
+                        {total ? ((v[metric] * 100) / total).toFixed(1) + '%' : '—'}
+                        <ChevronRight size={14} />
+                      </span>
+                    )}
                     {field !== 'out' && (
                       <i
                         className="rank-line"
-                        style={{ width: Math.max(0, (v[metric] / (rows[0][metric] || 1)) * 95) + '%' }}
+                        style={{
+                          background: 'var(--' + metric + ')',
+                          width: Math.max(0, (v[metric] / (rows[0][metric] || 1)) * 95) + '%',
+                        }}
                       />
                     )}
                   </button>
@@ -346,15 +368,16 @@ export default function TrafficView({
           </span>
         </div>
       )}
-      <Chart r={r} zoom={zoom} compact={analysis} />
-      {!analysis && <ActiveChart r={r} />}
+      {analysis && <Chart r={r} zoom={zoom} compact />}
       {analysis && <Attribution r={r} filters={filters} />}
-      <div className={analysis ? 'ranks three' : 'ranks'}>
+      <div className={analysis ? 'ranks three' : 'overview-grid'}>
+        {!analysis && <Chart r={r} zoom={zoom} />}
         <ListCard
           {...lists}
           rows={r.Outbounds ?? []}
           field="out"
           title="出站分布"
+          overview={!analysis}
           icon={Route}
           action={
             !analysis ? (
@@ -364,6 +387,7 @@ export default function TrafficView({
             ) : null
           }
         />
+        {!analysis && <ActiveChart r={r} />}
         <ListCard
           {...lists}
           rows={r.Devices}

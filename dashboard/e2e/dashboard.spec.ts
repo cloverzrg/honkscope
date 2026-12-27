@@ -55,13 +55,16 @@ test('总览独立显示活动连接数，区分零值、缺采与不完整采�
 })
 
 test('区分缺采、零流量和等待同步，查看采集异常记录', async ({ page }) => {
-  const login = await page.request.post('/api/dashboard/login', { data: { username: 'demo', password: 'demo' } })
+  const login = await page.request.post('/api/dashboard/login', {
+    data: { username: 'demo', password: 'demo' },
+  })
   expect(login.ok()).toBe(true)
   const hour = Math.floor(Date.now() / 3600000) * 3600
   await page.route('**/api/dashboard/traffic?*', async (route) => {
     const response = await route.fetch()
     const traffic = await response.json()
-    for (const [i, samples] of [0, 1].entries()) {
+    const valid = traffic.Trend[1]
+    for (const [i, samples] of [0, (valid.Until - valid.At) / 5].entries()) {
       Object.assign(traffic.Trend[i], { Samples: samples, Down: 0, Up: 0 })
     }
     await route.fulfill({ response, json: traffic })
@@ -79,8 +82,19 @@ test('区分缺采、零流量和等待同步，查看采集异常记录', async
     await route.fulfill({ response, json: calendar })
   })
   await page.route('**/api/dashboard/incidents', (route) => {
-    const event = { Kind: 'out', Started: hour - 30, LastFailure: hour - 25, Failures: 2, Message: '请求超时' }
-    return route.fulfill({ json: [{ ...event, Recovered: 0 }, { ...event, Kind: 'dns', Recovered: hour }] })
+    const event = {
+      Kind: 'out',
+      Started: hour - 30,
+      LastFailure: hour - 25,
+      Failures: 2,
+      Message: '请求超时',
+    }
+    return route.fulfill({
+      json: [
+        { ...event, Recovered: 0 },
+        { ...event, Kind: 'dns', Recovered: hour },
+      ],
+    })
   })
   await page.goto('./')
   await expect(page.locator('.hit').first()).toHaveAttribute('aria-label', /缺少采样$/)
@@ -95,7 +109,16 @@ test('区分缺采、零流量和等待同步，查看采集异常记录', async
   await page.getByRole('button', { name: '流量日历' }).click()
   await expect(page.locator('.day-summary')).toContainText('当前小时等待同步')
   await expect(page.locator('.week-grid button').last()).not.toHaveClass(/missing|partial/)
+  await page.route('**/api/dashboard/status', async (route) => {
+    const response = await route.fetch()
+    const status = await response.json()
+    status.jobs.find((job: { Kind: string }) => job.Kind === 'flows').Truncated = true
+    await route.fulfill({ response, json: status })
+  })
   await page.goto('./#status')
+  await expect(page.getByText('5 / 6 正常')).toBeVisible()
+  await expect(page.locator('.job').first()).toContainText('结果截断')
+  await expect(page.locator('.connection')).toContainText('采集异常')
   await expect(page.getByRole('heading', { name: '采集异常记录' })).toBeVisible()
   await expect(rows.first()).toContainText('尚未恢复')
   await expect(rows.nth(1)).toContainText('请求超时')
@@ -128,6 +151,7 @@ test('登录后定位峰值、设备和目标，退出后拒绝查询', async ({
   await fits()
   await page.getByText(/^下载峰值/).click()
   await expect(page.getByText('5 秒 / 点')).toBeVisible()
+  await page.getByLabel('主域名聚合').uncheck()
   await expect(page.getByText('已固定', { exact: false })).toBeVisible()
   await page.locator('.rank').filter({ hasText: 'Final' }).click()
   await expect(page.getByText('Final · 下载')).toBeVisible()
@@ -135,6 +159,7 @@ test('登录后定位峰值、设备和目标，退出后拒绝查询', async ({
   await expect(page.getByText('当前为最小统计区间')).toBeVisible()
   await page.locator('.rank').filter({ hasText: '192.0.2.23' }).click()
   await expect(page.locator('.chip')).toHaveCount(2)
+  await expect(page.getByRole('button', { name: '移除设备 192.0.2.23' })).toHaveText('设备 · 192.0.2.23')
   await expect(page.locator('.rank').filter({ hasText: 'cdn.example.org' })).toBeVisible()
   await expect(page.locator('.rank').filter({ hasText: 'static.example.com' })).toHaveCount(0)
   await page.locator('.rank').filter({ hasText: 'cdn.example.org' }).click()
@@ -212,6 +237,8 @@ test('组合条件联动域名、流向和日历，返回后保留条件', async
   await page.getByLabel('密码').fill('demo')
   await button('登录').click()
   await button('流量分析').click()
+  await expect(page.locator('.analysis-tabs button').first()).toHaveAccessibleName('趋势与排行')
+  await expect(button('趋势与排行')).toHaveAttribute('aria-pressed', 'true')
   await page.getByLabel('主域名聚合').check()
   await button('展开 example.org').click()
   await expect(page.locator('.rank').filter({ hasText: 'cdn.example.org' })).toBeVisible()
@@ -227,11 +254,14 @@ test('组合条件联动域名、流向和日历，返回后保留条件', async
   for (const mac of ['0b:17', '0b:12']) {
     await dialog.locator('.choice').filter({ hasText: mac }).getByText('包含').click()
   }
+  await expect(dialog.locator('.chip')).toHaveText(['设备 · 192.0.2.23', '设备 · 192.0.2.18'])
   await button('应用筛选').click()
   await button('域名关键词').click()
   await page.getByLabel('搜索域名关键词').fill('CDN')
   await dialog.getByText('包含', { exact: true }).click()
   await button('应用筛选').click()
+  await expect(page.locator('.chip')).toHaveCount(3)
+  await button('展开全部 5 项').click()
   await expect(page.locator('.chip')).toHaveCount(5)
   await expect(button('命中采样')).toBeVisible()
   await expect(page.locator('.rank').filter({ hasText: 'Direct' })).toHaveCount(0)
@@ -298,4 +328,231 @@ test('组合条件联动域名、流向和日历，返回后保留条件', async
   await page.keyboard.press('Escape')
   await expect(dialog).not.toBeVisible()
   expect(errors).toEqual([])
+})
+
+test('从总览、来源设备和桑基图筛选设备时显示 IP，查询保留同一设备标识', async ({ page }, info) => {
+  await page.request.post('/api/dashboard/login', { data: { username: 'demo', password: 'demo' } })
+  await page.goto('./')
+  const device = page.locator('.rank-device .rank').filter({ hasText: '192.0.2.23' })
+  const chip = page.getByRole('button', { name: '移除设备 192.0.2.23' })
+  const filtered = page.waitForRequest((req) => new URL(req.url()).searchParams.has('device'))
+  await device.click()
+  await expect(chip).toHaveText('设备 · 192.0.2.23')
+  expect(new URL((await filtered).url()).searchParams.get('device')).toBe('02:00:00:aa:0b:17')
+  await expect(page.getByRole('button', { name: '站点明细' })).toHaveAttribute('aria-pressed', 'true')
+  await chip.click()
+  await expect(page.locator('.rank-device .rank')).toHaveCount(6)
+  await device.click()
+  await expect(chip).toHaveText('设备 · 192.0.2.23')
+  await chip.click()
+  await page.getByRole('button', { name: '桑基流向图' }).click()
+  const node = page.getByRole('button', { name: /^设备 192\.0\.2\.23 / })
+  if (info.project.name === 'mobile') await node.tap()
+  else await node.hover()
+  await expect(page.locator('.flow-readout strong')).toHaveText('设备 · 192.0.2.23')
+  await page.getByRole('button', { name: '筛选此项' }).click()
+  await expect(chip).toHaveText('设备 · 192.0.2.23')
+  await page.request.post('/api/dashboard/logout')
+})
+
+test('从总览核对代理站点、子域名和来源设备，隔离分析条件', async ({ page, context }, info) => {
+  const mobile = info.project.name === 'mobile'
+  if (!mobile) await page.setViewportSize({ width: 1280, height: 800 })
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://127.0.0.1:13070' })
+  const login = await page.request.post('/api/dashboard/login', {
+    data: { username: 'demo', password: 'demo' },
+  })
+  expect(login.ok()).toBe(true)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const nav = async (name: string) => {
+    if (mobile) await button('打开菜单').click()
+    await page.getByRole('link', { name, exact: true }).click()
+  }
+  await page.goto('./')
+  const proxy = page.locator('.rank-out .rank').filter({ hasText: 'Proxy' })
+  if (!mobile) await expect(proxy).toBeInViewport()
+  await proxy.click()
+  await expect(button('站点明细')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByLabel('主域名聚合')).toBeChecked()
+  const list = page.locator('.inspect-site')
+  await expect(list).toHaveCount(2)
+  if (!mobile) await expect(list.first()).toBeInViewport()
+  await expect(page.getByText('出站 · Proxy')).toBeVisible()
+  const devices = page.locator('.rank-device .rank')
+  await expect(devices).toHaveCount(3)
+  await button('example.org').click()
+  await expect(devices).toHaveCount(2)
+  await expect(page.locator('.rank-device')).toContainText('192.0.2.23')
+  await expect(page.locator('.rank-device')).not.toContainText('192.0.2.29')
+  await expect(list).toHaveCount(2)
+  if (process.env.HS_SCREENSHOTS)
+    await page.screenshot({
+      path: process.env.HS_SCREENSHOTS + '/' + info.project.name + '-sites.png',
+      fullPage: true,
+    })
+  await button('关闭站点详情').click()
+  await button('展开 example.org').click()
+  await expect(button('files.example.org')).toBeVisible()
+  await expect(button('git.example.org')).toBeVisible()
+  await expect(page.locator('.site-list')).not.toContainText('cdn.example.org')
+  await button('复制 files.example.org').click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('files.example.org')
+  await button('files.example.org').click()
+  await expect(devices).toHaveCount(1)
+  await expect(devices).toContainText('192.0.2.23')
+  if (mobile) await button('关闭站点详情').click()
+  await button('example.org · 返回主域名').click()
+  await button('按上传').click()
+  await expect(page.locator('.site-list')).toContainText('上传占比')
+  await page.getByLabel('快速搜索域名').fill('FILES')
+  await page.getByLabel('快速搜索域名').press('Enter')
+  await expect(list).toHaveCount(1)
+  await expect(list).toHaveText('example.org')
+  await button('桑基流向图').click()
+  await expect(page.locator('.flow-node')).toHaveCount(3)
+  await button('站点明细').click()
+  await expect(list).toHaveCount(1)
+  await nav('总览')
+  await expect(page.locator('.rank-out .rank')).toHaveCount(4)
+  await expect(page.locator('.chip')).toHaveCount(0)
+  await nav('流量分析')
+  await expect(list).toHaveCount(1)
+  await expect(page.locator('.chip')).toHaveCount(2)
+  await nav('总览')
+  await page.locator('.rank-out .rank').filter({ hasText: 'Direct' }).click()
+  await expect(page.locator('.chip')).toHaveCount(1)
+  await expect(page.locator('.chip')).toContainText('Direct')
+  await expect(page.locator('.site-list')).toContainText('198.51.100.17')
+  await expect(button('展开 198.51.100.17')).toHaveCount(0)
+  await expect(button('按下载')).toHaveAttribute('aria-pressed', 'true')
+  await page.request.post('/api/dashboard/logout')
+})
+
+test('站点翻页与设备查询互相独立，刷新和重试保留选择与滚动位置', async ({ page }, info) => {
+  await page.request.post('/api/dashboard/login', { data: { username: 'demo', password: 'demo' } })
+  const longName = 'distribution-' + 'very-long-'.repeat(5) + 'edge.example.net'
+  let fail = false
+  await page.route('**/api/dashboard/traffic?*', async (route) => {
+    if (fail) return route.fulfill({ status: 503, json: { error: '稍后再试' } })
+    const response = await route.fetch()
+    const r = await response.json()
+    const query = new URL(route.request().url()).searchParams
+    const n = Number(query.get('targetPage'))
+    const names = ['2001:db8::5', '未知目标', longName]
+    r.TargetPage = n
+    r.TargetCount = 200
+    r.Targets = Array.from({ length: 100 }, (_, i) => ({
+      Name: (n ? names[i] : undefined) ?? 'host-' + (n * 100 + i) + '.org',
+      Down: 100 - i,
+      Up: 30,
+    }))
+    r.Selected.Down = 10100
+    r.Selected.Up = 6000
+    if (query.get('deviceForDomain') === 'host-150.org') {
+      r.Devices = [{ Name: '192.0.2.50', Down: 50, Up: 30 }]
+    }
+    r.DeviceCount = r.Devices.length
+    await route.fulfill({ response, json: r })
+  })
+  await page.goto('./#analysis')
+  await page.getByRole('button', { name: '站点明细' }).click()
+  const list = page.locator('.site-scroll')
+  await expect(list.locator('.inspect-site')).toHaveCount(100)
+  await page.locator('.site-list').getByText('下一页').click()
+  await expect(list).toContainText('2001:db8::5')
+  await expect(list).toContainText('未知目标')
+  await expect(list).toContainText(longName)
+  await expect(list.locator('.site-share').first()).toContainText('1.0%')
+  expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  const item = page.getByRole('button', { name: 'host-150.org', exact: true })
+  await item.scrollIntoViewIfNeeded()
+  const top = await list.evaluate((el) => el.scrollTop)
+  expect(top).toBeGreaterThan(0)
+  await item.click()
+  await expect(page.locator('.rank-device .rank')).toHaveCount(1)
+  await expect(page.locator('.site-list .pager')).toContainText('2 / 2')
+  if (info.project.name === 'desktop') {
+    fail = true
+    await page.getByRole('button', { name: '刷新', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('稍后再试')
+    fail = false
+    await page.getByText('重试').click()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(item).toHaveAttribute('aria-pressed', 'true')
+  } else {
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).not.toBeVisible()
+    await expect(page.locator('.rank-device .rank')).toHaveCount(6)
+  }
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(top)
+  await page.unrouteAll({ behavior: 'wait' })
+  await page.request.post('/api/dashboard/logout')
+})
+
+test('时段对话框支持键盘关闭，触屏查看读数后再进入归属', async ({ page }, info) => {
+  await page.request.post('/api/dashboard/login', { data: { username: 'demo', password: 'demo' } })
+  await page.goto('./')
+  const custom = page.getByRole('button', { name: '自定义时段' })
+  await custom.click()
+  await expect(page.getByLabel('开始时间')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(custom).toBeFocused()
+  const chart = page.locator('.overview-grid > .chart').first()
+  const hit = chart.locator('.hit').nth(20)
+  if (info.project.name === 'mobile') {
+    await hit.tap()
+    await expect(chart.locator('.tip')).toBeVisible()
+    await expect(page.getByRole('heading', { name: '总览' })).toBeVisible()
+    await page.getByRole('button', { name: '查看此时段的流量归属' }).tap()
+  } else {
+    await hit.focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(chart.locator('.hit').nth(21)).toBeFocused()
+    await page.keyboard.press('Enter')
+  }
+  await expect(page.getByText('5 秒 / 点')).toBeVisible()
+  await expect(page.getByRole('button', { name: '趋势与排行' })).toHaveAttribute('aria-pressed', 'true')
+  await page.request.post('/api/dashboard/logout')
+})
+
+test('不同图宽下时间刻度与采样点对齐且文字不重叠', async ({ page }, info) => {
+  await page.request.post('/api/dashboard/login', { data: { username: 'demo', password: 'demo' } })
+  await page.goto('./')
+  await page.getByRole('button', { name: '24 小时', exact: true }).click()
+  await expect(page.getByText('15 分钟 / 点')).toBeVisible()
+  const plot = page.locator('.plot').first()
+  for (const width of info.project.name === 'desktop' ? [1440, 1280, 1024, 971, 768] : [390, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect
+      .poll(() =>
+        plot.evaluate((el) => {
+          const ticks = [...el.querySelectorAll('.axis span')].map((x) => x.getBoundingClientRect())
+          return ticks.length >= 2 && ticks.slice(1).every((tick, i) => tick.left >= ticks[i].right + 2)
+        }),
+      )
+      .toBe(true)
+  }
+  await page.getByRole('button', { name: '1 小时', exact: true }).click()
+  await expect(page.getByText('1 分钟 / 点')).toBeVisible()
+  await expect
+    .poll(() =>
+      plot.evaluate((el) => {
+        const ticks = Array.from(el.querySelectorAll<HTMLElement>('.axis span'))
+        const hits = Array.from(el.querySelectorAll<HTMLButtonElement>('.hit'))
+        return (
+          ticks.length >= 3 &&
+          ticks.slice(1, -1).every((tick) => {
+            const x = tick.getBoundingClientRect().left + tick.getBoundingClientRect().width / 2
+            return hits.some((hit) => {
+              const box = hit.getBoundingClientRect()
+              return (
+                x >= box.left && x <= box.right && hit.getAttribute('aria-label')?.includes(tick.innerText)
+              )
+            })
+          })
+        )
+      }),
+    )
+    .toBe(true)
+  await page.request.post('/api/dashboard/logout')
 })

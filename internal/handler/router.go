@@ -101,6 +101,14 @@ func New(s *store.Store, cfg Config) http.Handler {
 				return
 			}
 			if kind == "traffic" {
+				q.DeviceForDomain = params.Get("deviceForDomain")
+				q.DeviceForTarget = params.Get("deviceForTarget")
+				if len(params["deviceForDomain"])+len(params["deviceForTarget"]) > 1 ||
+					(params.Has("deviceForDomain") && !validTerm(q.DeviceForDomain)) ||
+					(params.Has("deviceForTarget") && !validTerm(q.DeviceForTarget)) {
+					fail(c, 400, "请选择一个有效的主域名或原始目标")
+					return
+				}
 				q.Expand = c.Query("expand")
 				if q.Expand != "" && (!filters.Group || !validTerm(q.Expand)) {
 					fail(c, 400, "无效的主域名")

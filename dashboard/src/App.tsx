@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   CalendarDays,
   GitFork,
+  PanelsTopLeft,
   CircleUserRound,
   Clock3,
   ChartNoAxesCombined,
@@ -27,12 +28,13 @@ import {
   date,
   empty,
   filterParams,
+  healthy,
   toggleTerm,
   type Tab,
   type Metric,
   type CalendarData,
   type FlowMap,
-  type Field,
+  type Term,
   jobNames,
   parseLocal,
   Unauthorized,
@@ -40,6 +42,7 @@ import {
   type Filters,
   type History,
   type Incident,
+  type Inspector,
   type Point,
   type Range,
   type Session,
@@ -47,6 +50,8 @@ import {
   type Traffic,
 } from './api'
 import TrafficView from './Traffic'
+import Sites from './Sites'
+import Modal from './Modal'
 import FiltersBar from './Filters'
 import FlowDiagram from './FlowDiagram'
 import CalendarView from './CalendarView'
@@ -164,7 +169,12 @@ function TimePicker({
     <div className="time-picker">
       <div className="seg">
         {intervals.map(([n, label]) => (
-          <button key={n} className={range === n ? 'on' : ''} onClick={() => onChange(n)}>
+          <button
+            key={n}
+            aria-pressed={range === n}
+            className={range === n ? 'on' : ''}
+            onClick={() => onChange(n)}
+          >
             {label}
           </button>
         ))}
@@ -182,14 +192,8 @@ function TimePicker({
         <span>自定义</span>
       </button>
       {show && (
-        <div className="modal" onClick={() => toggle(false)}>
-          <form
-            className="card time-form"
-            role="dialog"
-            aria-label="自定义时段"
-            onSubmit={submit}
-            onClick={(e) => e.stopPropagation()}
-          >
+        <Modal className="card time-dialog" label="自定义时段" close={() => toggle(false)}>
+          <form className="time-form" onSubmit={submit} onChange={() => setError('')}>
             <div className="heading">
               <h2>自定义时段</h2>
               <button type="button" className="icon" onClick={() => toggle(false)} aria-label="关闭">
@@ -217,10 +221,14 @@ function TimePicker({
               />
             </label>
             <span className="fine">{zone} · 最近 7 天可查看 5 秒明细</span>
-            {error && <p className="warn">{error}</p>}
+            {error && (
+              <p className="warn" role="alert">
+                {error}
+              </p>
+            )}
             <button className="primary">应用时段</button>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   )
@@ -228,6 +236,7 @@ function TimePicker({
 
 type Data = {
   key: string
+  inspector: Inspector
   status: Status
   traffic?: Traffic
   paths?: FlowMap
@@ -237,14 +246,27 @@ type Data = {
   incidents?: Incident[]
 }
 const tabs = [
-  ['traffic', '趋势与排行', ChartNoAxesCombined],
-  ['paths', '桑基流向图', GitFork],
-  ['calendar', '流量日历', CalendarDays],
+  ['traffic', '趋势与排行', ChartNoAxesCombined, '趋势'],
+  ['sites', '站点明细', PanelsTopLeft, '站点'],
+  ['paths', '桑基流向图', GitFork, '流向'],
+  ['calendar', '流量日历', CalendarDays, '日历'],
 ] as const
-function useData(page: Page, range: Range, filters: Filters, tab: Tab, metric: Metric, exit: () => void) {
+const initialInspector: Inspector = { site: null, page: 0 }
+const initialAnalysis = { ...empty, group: true }
+
+function useData(
+  page: Page,
+  range: Range,
+  filters: Filters,
+  tab: Tab,
+  metric: Metric,
+  inspector: Inspector,
+  exit: () => void,
+) {
   const [n, refresh] = useState(0)
   const [data, setData] = useState<Data>()
-  const [error, setError] = useState('')
+  const [failure, setFailure] = useState<{ key: string; inspector: Inspector; message: string }>()
+  // Keep the site list mounted while only the device panel changes.
   const key = JSON.stringify([page, range, filters, tab, metric])
   useEffect(() => {
     const ctrl = new AbortController()
@@ -266,9 +288,14 @@ function useData(page: Page, range: Range, filters: Filters, tab: Tab, metric: M
     async function load() {
       try {
         const status = await get<Status>('status')
-        const result: Data = { status, key }
+        const result: Data = { status, key, inspector }
         const { from, to } = bounds(range, status.now)
         const params = filterParams(filters)
+        if (tab === 'sites') {
+          params.set('devicePage', String(inspector.page))
+          const { site } = inspector
+          if (site) params.set(site.field === 'domain' ? 'deviceForDomain' : 'deviceForTarget', site.value)
+        }
         if (tab !== 'calendar') {
           params.set('from', String(from))
           params.set('to', String(to))
@@ -285,7 +312,7 @@ function useData(page: Page, range: Range, filters: Filters, tab: Tab, metric: M
         if (page === 'dns' || page === 'rules') result.report = await get<Breakdown>(page + '?' + params)
         if (!ctrl.signal.aborted) {
           setData(result)
-          setError('')
+          setFailure(undefined)
         }
       } catch (e) {
         if (ctrl.signal.aborted) return
@@ -293,7 +320,7 @@ function useData(page: Page, range: Range, filters: Filters, tab: Tab, metric: M
           exit()
           return
         }
-        setError(e instanceof Error ? e.message : '无法载入数据')
+        setFailure({ key, inspector, message: e instanceof Error ? e.message : '无法载入数据' })
       }
       if (delay && !ctrl.signal.aborted) timer = window.setTimeout(load, delay)
     }
@@ -302,12 +329,12 @@ function useData(page: Page, range: Range, filters: Filters, tab: Tab, metric: M
       ctrl.abort()
       clearTimeout(timer)
     }
-  }, [page, range, filters, tab, metric, key, n, exit])
+  }, [page, range, filters, tab, metric, inspector, key, n, exit])
   return {
     view: data?.key === key ? data : undefined,
     status: data?.status,
-    error,
-    reload: () => refresh(n + 1),
+    error: failure?.key === key && failure.inspector === inspector ? failure.message : '',
+    reload: () => refresh((i) => i + 1),
   }
 }
 
@@ -315,7 +342,9 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
   const [[page, title], changePage] = useState(currentPage)
   const [menu, setMenu] = useState(false)
   const [dark, setDark] = useState(document.documentElement.classList.contains('dark'))
-  const [range, setRange] = useState<Range>(3600)
+  const [globalRange, setGlobalRange] = useState<Range>(3600)
+  const [analysisRange, setAnalysisRange] = useState<Range>(3600)
+  const range = page === 'analysis' ? analysisRange : globalRange
   const [past, setPast] = useState<{ range: Range; tab: Tab }[]>([])
   const [tab, setTab] = useState<Tab>('traffic')
   const [metric, setMetric] = useState<Metric>('total')
@@ -323,10 +352,20 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
   const [calendarScroll, setCalendarScroll] = useState(0)
   const resume = useRef(false)
   const current = page === 'analysis' ? tab : 'traffic'
-  const [filters, setFilters] = useState(empty)
+  const [filters, setFilters] = useState<Filters>(initialAnalysis)
+  const [inspector, inspect] = useState(initialInspector)
+  const [domainPage, setDomainPage] = useState('0')
   const [ruleFilters, setRuleFilters] = useState(empty)
-  const applied = page === 'rules' ? ruleFilters : page === 'dns' ? empty : filters
-  const { view, status, error, reload } = useData(page, range, applied, current, metric, exit)
+  const applied = page === 'rules' ? ruleFilters : page === 'analysis' ? filters : empty
+  const { view, status, error, reload } = useData(
+    page,
+    range,
+    applied,
+    current,
+    metric,
+    current === 'sites' ? inspector : initialInspector,
+    exit,
+  )
   useEffect(() => {
     if (view?.calendar && resume.current) {
       window.scrollTo(0, calendarScroll)
@@ -346,34 +385,46 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
     location.hash = next
     setMenu(false)
   }
-  const analyze = () => {
-    setTab('traffic')
-    go('analysis')
-  }
   const jobs = status?.jobs ?? []
-  const issues = jobs.filter((j) => j.State !== 'ok' || j.Truncated)
+  const issues = jobs.filter((j) => !healthy(j))
   const live = typeof range === 'number'
   const active = page === 'overview' || page === 'analysis'
   const time = (active && current !== 'calendar') || page === 'rules' || page === 'dns'
   const now = status?.now ?? 0
   const span = view?.traffic ?? view?.paths ?? view?.report
   const changeFilters = (next: Filters) => {
+    if (next.terms.length > 64) return
+    const sameScope = next.terms === filters.terms && next.group === filters.group
+    inspect(sameScope ? { site: inspector.site, page: 0 } : initialInspector)
+    setDomainPage('0')
     setFilters({
       ...next,
-      expand: next.terms === filters.terms ? next.expand : '',
+      expand: sameScope ? next.expand : '',
       devicePage: '0',
       targetPage: '0',
     })
     const outs = next.terms.filter((t) => t.field === 'out')
     setRuleFilters({ ...empty, sort: next.sort, terms: outs.length === 1 && !outs[0].exclude ? outs : [] })
   }
-  const pick = (field: Field, value: string) => {
-    changeFilters({ ...filters, terms: toggleTerm(filters.terms, { field, value, exclude: false }) })
-    if (page === 'overview') analyze()
+  const analyze = (terms: Filters['terms'] = []) => {
+    changeFilters({ ...initialAnalysis, terms })
+    setAnalysisRange(globalRange)
+    setPast([])
+    setTab(terms.length ? 'sites' : 'traffic')
+    go('analysis')
   }
-  const focusNode = (field: Field, value: string) => {
-    const remaining = filters.terms.filter((t) => t.exclude || t.field !== field)
-    changeFilters({ ...filters, terms: [...remaining, { field, value, exclude: false }] })
+  const pick = (term: Term) => {
+    if (page === 'overview') analyze([term])
+    else changeFilters({ ...filters, terms: toggleTerm(filters.terms, term) })
+  }
+  const expandSite = (expand: string) => {
+    if (expand) setDomainPage(filters.targetPage)
+    setFilters({ ...filters, expand, targetPage: expand ? '0' : domainPage })
+    inspect(expand ? { site: { field: 'domain', value: expand }, page: 0 } : initialInspector)
+  }
+  const focusNode = (term: Term) => {
+    const remaining = filters.terms.filter((t) => t.exclude || t.field !== term.field)
+    changeFilters({ ...filters, terms: [...remaining, term] })
   }
   const zoom = (p: Pick<Point, 'At' | 'Until'>) => {
     if (current !== 'calendar' && !live && range.from === p.At && range.to === p.Until) return
@@ -381,17 +432,21 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
       setCalendarScroll(window.scrollY)
       window.scrollTo(0, 0)
     }
-    setPast([...past, { range, tab: current }])
-    setRange({ from: p.At, to: p.Until })
-    analyze()
+    if (page === 'overview') changeFilters({ ...initialAnalysis, terms: [] })
+    setPast([...(page === 'overview' ? [] : past), { range, tab: current }])
+    setAnalysisRange({ from: p.At, to: p.Until })
+    setTab('traffic')
+    go('analysis')
   }
   const undo = () => {
-    const last = past.at(-1)
-    setRange(last?.range ?? 3600)
-    if (page === 'analysis') {
-      resume.current = last?.tab === 'calendar'
-      setTab(last?.tab ?? 'traffic')
+    if (page !== 'analysis') {
+      setGlobalRange(3600)
+      return
     }
+    const last = past.at(-1)
+    setAnalysisRange(last?.range ?? 3600)
+    resume.current = last?.tab === 'calendar'
+    if (last) setTab(last.tab)
     setPast(past.slice(0, -1))
   }
   const toggle = () => {
@@ -399,50 +454,68 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
     localStorage.setItem('theme', dark ? 'light' : 'dark')
     setDark(!dark)
   }
+  const sidebar = (
+    <aside>
+      <div className="heading">
+        <Brand />
+        <button className="icon mobile" aria-label="关闭菜单" onClick={() => setMenu(false)}>
+          <X />
+        </button>
+      </div>
+      <nav>
+        {pages.map(([k, name, Icon], i) => (
+          <div key={k}>
+            {i === 0 && <div className="nav-group">流量监控</div>}
+            {i === 4 && <div className="nav-group">数据管理</div>}
+            <a
+              href={'#' + k}
+              aria-current={k === page ? 'page' : undefined}
+              className={k === page ? 'active' : ''}
+              onClick={() => setMenu(false)}
+            >
+              <Icon size={17} />
+              {name}
+              {k === 'status' && issues.length > 0 && <i className="warn-dot" />}
+            </a>
+          </div>
+        ))}
+      </nav>
+      <div className="sidebar-footer">
+        <button onClick={toggle}>
+          {dark ? <Sun /> : <Moon />}
+          {dark ? '浅色模式' : '深色模式'}
+        </button>
+        <div className="user">
+          <CircleUserRound />
+          <span className="truncate">{user.username}</span>
+          <button
+            className="icon ml-auto"
+            title="退出登录"
+            aria-label="退出登录"
+            onClick={async () => {
+              try {
+                await api('logout', {})
+                exit()
+              } catch {
+                reload()
+              }
+            }}
+          >
+            <LogOut />
+          </button>
+        </div>
+      </div>
+    </aside>
+  )
   return (
     <div className="app">
-      {menu && <button className="shade" onClick={() => setMenu(false)} aria-label="关闭菜单" />}
-      <aside className={menu ? 'opened' : ''}>
-        <Brand />
-        <nav>
-          {pages.map(([k, name, Icon], i) => (
-            <div key={k}>
-              {i === 0 && <div className="nav-group">流量监控</div>}
-              {i === 4 && <div className="nav-group">数据管理</div>}
-              <a href={'#' + k} className={k === page ? 'active' : ''} onClick={() => setMenu(false)}>
-                <Icon size={17} />
-                {name}
-                {k === 'status' && issues.length > 0 && <i className="warn-dot" />}
-              </a>
-            </div>
-          ))}
-        </nav>
-        <div className="sidebar-footer">
-          <button onClick={toggle}>
-            {dark ? <Sun /> : <Moon />}
-            {dark ? '浅色模式' : '深色模式'}
-          </button>
-          <div className="user">
-            <CircleUserRound />
-            <span className="truncate">{user.username}</span>
-            <button
-              className="icon ml-auto"
-              title="退出登录"
-              aria-label="退出登录"
-              onClick={async () => {
-                try {
-                  await api('logout', {})
-                  exit()
-                } catch {
-                  reload()
-                }
-              }}
-            >
-              <LogOut />
-            </button>
-          </div>
-        </div>
-      </aside>
+      {menu ? (
+        <Modal label="导航菜单" className="menu-dialog" close={() => setMenu(false)}>
+          {sidebar}
+        </Modal>
+      ) : (
+        sidebar
+      )}
       <main>
         <header>
           <button className="icon mobile" aria-label="打开菜单" onClick={() => setMenu(true)}>
@@ -451,19 +524,6 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
           <div className="mobile">
             <Brand />
           </div>
-          <button className="connection" onClick={() => go('status')}>
-            <i className={issues.length || error || !status ? 'warn-dot' : 'healthy'} />
-            {error ? '请求失败' : !status ? '正在连接' : issues.length ? '采集异常' : '采集正常'}
-          </button>
-          <div className="top-time">
-            <Clock3 size={13} />
-            {now ? date(now, 'hms') + ' 更新' : '等待更新'}
-          </div>
-          <button className="icon" title="刷新" aria-label="刷新" onClick={reload}>
-            <RefreshCw />
-          </button>
-        </header>
-        <div className="content">
           <div className="page-title">
             <div>
               <h1>{title}</h1>
@@ -495,12 +555,31 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
                 now={now}
                 zone={user.timezone}
                 onChange={(r) => {
-                  setRange(r)
-                  setPast([])
+                  if (page === 'analysis') {
+                    setAnalysisRange(r)
+                    setPast([])
+                    inspect(initialInspector)
+                    setFilters({ ...filters, devicePage: '0', targetPage: '0', expand: '' })
+                  } else setGlobalRange(r)
                 }}
               />
             )}
           </div>
+          <div className="sync">
+            <button className="connection" onClick={() => go('status')}>
+              <i className={issues.length || error || !status ? 'warn-dot' : 'healthy'} />
+              {error ? '请求失败' : !status ? '正在连接' : issues.length ? '采集异常' : '采集正常'}
+            </button>
+            <div className="top-time">
+              <Clock3 size={12} />
+              {now ? date(now, 'hms') + ' 更新' : '等待更新'}
+            </div>
+            <button className="icon" title="刷新" aria-label="刷新" onClick={reload}>
+              <RefreshCw />
+            </button>
+          </div>
+        </header>
+        <div className="content">
           {error && (
             <p className="notice warn" role="alert">
               {error}
@@ -517,19 +596,22 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
           )}
           {page === 'analysis' && (
             <>
-              <FiltersBar filters={filters} change={changeFilters} exit={exit} sort={current === 'traffic'} />
               <div className="analysis-tabs" role="group" aria-label="分析视图">
-                {tabs.map(([k, name, Icon]) => (
-                  <button key={k} aria-pressed={current === k} onClick={() => setTab(k)}>
+                {tabs.map(([k, name, Icon, short]) => (
+                  <button key={k} aria-label={name} aria-pressed={current === k} onClick={() => setTab(k)}>
                     <Icon size={16} />
-                    {name}
+                    <span className="tab-full">{name}</span>
+                    <span className="tab-short">{short}</span>
                   </button>
                 ))}
               </div>
+              <FiltersBar
+                filters={filters}
+                change={changeFilters}
+                exit={exit}
+                sort={current === 'traffic' || current === 'sites'}
+              />
             </>
-          )}
-          {page === 'overview' && filters.terms.length > 0 && (
-            <FiltersBar compact filters={filters} change={changeFilters} exit={exit} />
           )}
           {page === 'rules' && (
             <FiltersBar filters={ruleFilters} change={setRuleFilters} exit={exit} sort fields={['out']} />
@@ -547,20 +629,38 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
           )}
           {view?.calendar && <CalendarView data={view.calendar} open={zoom} />}
           {!view && !error && <div className="blank">正在读取数据…</div>}
-          {view?.traffic && (
-            <TrafficView
-              r={view.traffic}
-              jobs={jobs}
-              analysis={page === 'analysis'}
-              filters={filters}
-              live={live}
-              pick={pick}
-              expand={(expand) => setFilters({ ...filters, targetPage: '0', expand })}
-              paginate={(k, n) => setFilters({ ...filters, [k + 'Page']: String(n) })}
-              zoom={zoom}
-              analyze={analyze}
-            />
-          )}
+          {view?.traffic &&
+            (current === 'sites' ? (
+              <Sites
+                r={view.traffic}
+                filters={filters}
+                inspector={inspector}
+                pending={view.inspector !== inspector}
+                error={error}
+                retry={reload}
+                inspect={inspect}
+                expand={expandSite}
+                paginate={(n) => {
+                  setFilters({ ...filters, targetPage: String(n) })
+                  inspect(initialInspector)
+                }}
+                change={changeFilters}
+                pick={pick}
+              />
+            ) : (
+              <TrafficView
+                r={view.traffic}
+                jobs={jobs}
+                analysis={page === 'analysis'}
+                filters={applied}
+                live={live}
+                pick={pick}
+                expand={expandSite}
+                paginate={(k, n) => setFilters({ ...filters, [k + 'Page']: String(n) })}
+                zoom={zoom}
+                analyze={() => analyze()}
+              />
+            ))}
           {view?.report && (
             <Report data={view.report} dns={page === 'dns'} j={jobs.find((j) => j.Kind === page)!} />
           )}

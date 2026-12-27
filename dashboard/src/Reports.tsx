@@ -3,6 +3,7 @@ import { CheckCircle2, CircleAlert, Database, HardDrive, ChevronRight, ChevronLe
 import {
   date,
   duration,
+  healthy,
   jobNames,
   num,
   size,
@@ -16,10 +17,12 @@ import {
 
 function Table({
   titles,
+  numeric,
   rows,
   empty = '此时段没有记录',
 }: {
   titles: string[]
+  numeric: number[]
   rows: React.ReactNode[][]
   empty?: string
 }) {
@@ -30,12 +33,14 @@ function Table({
     <div className="blank">{empty}</div>
   ) : (
     <>
-      <div className="table-scroll">
+      <div className="table-scroll" key={page}>
         <table>
           <thead>
             <tr>
-              {titles.map((t) => (
-                <th key={t}>{t}</th>
+              {titles.map((t, j) => (
+                <th key={t} scope="col" className={numeric.includes(j) ? 'number' : undefined}>
+                  {t}
+                </th>
               ))}
             </tr>
           </thead>
@@ -43,7 +48,9 @@ function Table({
             {rows.slice(page * 48, page * 48 + 48).map((r, i) => (
               <tr key={i}>
                 {r.map((v, j) => (
-                  <td key={j}>{v}</td>
+                  <td key={j} className={numeric.includes(j) ? 'number' : undefined}>
+                    {v}
+                  </td>
                 ))}
               </tr>
             ))}
@@ -91,12 +98,6 @@ export function Report({ data, j, dns }: { data: Breakdown; j: Job; dns: boolean
   const empty = !j.Success ? '尚未开始采集' : data.Samples ? '未记录到计数变化' : '此时段缺少采样'
   return (
     <>
-      <div className="notice neutral">
-        <CircleAlert size={15} />
-        {dns
-          ? 'DNS 按全局统计。缓存命中率按命中数除以命中与未命中之和计算。'
-          : '规则只统计 honk 可跟踪的用户态流量。不同规则版本分别记账。'}
-      </div>
       {dns && (
         <div className="metrics">
           {[
@@ -122,12 +123,14 @@ export function Report({ data, j, dns }: { data: Breakdown; j: Job; dns: boolean
         {dns ? (
           <Table
             titles={['指标', '计数器', '次数']}
+            numeric={[2]}
             empty={empty}
             rows={rows.map((r) => [dnsNames[r.Name] ?? r.Name, r.Name, num(r.Connections)])}
           />
         ) : (
           <Table
             titles={['匹配规则', '出站', '下载', '上传', '版本 / ID']}
+            numeric={[2, 3]}
             empty={empty}
             rows={rows.map((r) => [
               <span className="expr">{r.Name}</span>,
@@ -139,7 +142,15 @@ export function Report({ data, j, dns }: { data: Breakdown; j: Job; dns: boolean
           />
         )}
       </section>
-      <div className="fine">采集起点 {date(j.First, 'full')} · 分钟汇总 · 仅列出有变化的计数器</div>
+      <details className="fine report-note">
+        <summary>{dns ? '全局 DNS 统计' : '用户态规则流量'} · 统计说明</summary>
+        <p>
+          {dns
+            ? '缓存命中率按命中数除以命中与未命中之和计算。'
+            : '规则只统计 honk 可跟踪的用户态流量。不同规则版本分别记账。'}
+        </p>
+        采集起点 {date(j.First, 'full')} · 分钟汇总 · 仅列出有变化的计数器
+      </details>
     </>
   )
 }
@@ -168,10 +179,10 @@ export function Usage({ history, now }: { history: History; now: number }) {
         <div className="heading">
           <h2>全局用量</h2>
           <div className="seg">
-            <button className={!hourly ? 'on' : ''} onClick={() => setHourly(false)}>
+            <button aria-pressed={!hourly} className={!hourly ? 'on' : ''} onClick={() => setHourly(false)}>
               每日
             </button>
-            <button className={hourly ? 'on' : ''} onClick={() => setHourly(true)}>
+            <button aria-pressed={hourly} className={hourly ? 'on' : ''} onClick={() => setHourly(true)}>
               每小时
             </button>
           </div>
@@ -179,6 +190,7 @@ export function Usage({ history, now }: { history: History; now: number }) {
         <Table
           key={String(hourly)}
           titles={[hourly ? '小时' : '日期', '下载', '上传', '合计', '连接数', '已同步']}
+          numeric={[1, 2, 3, 4, 5]}
           rows={rows.map((p) => [
             date(p.At, hourly ? 'full' : 'day'),
             ...(p.Hours
@@ -193,6 +205,7 @@ export function Usage({ history, now }: { history: History; now: number }) {
         </div>
         <Table
           titles={['最后成功读取', '出站', '累计下载', '累计上传', '连接数', '错误', '计数起点']}
+          numeric={[2, 3, 4, 5]}
           empty="暂未检测到出站计数周期变化"
           rows={(history.Archives ?? []).map((a) => [
             date(a.At, 'full'),
@@ -212,6 +225,7 @@ export function Usage({ history, now }: { history: History; now: number }) {
         </div>
         <Table
           titles={['起止时间', '来源', '出站或指标', '下载', '上传', '计数', '错误']}
+          numeric={[3, 4, 5, 6]}
           empty="没有需要单列的断线增量"
           rows={(history.Gaps ?? []).map((a) => [
             date(a.Start) + ' — ' + date(a.At),
@@ -235,47 +249,48 @@ export function Collection({ jobs, incidents, zone }: { jobs: Job[]; incidents: 
         <div className="heading">
           <h2>采集任务</h2>
           <span className="fine">
-            {jobs.filter((j) => j.State === 'ok').length} / {jobs.length} 正常
+            {jobs.filter(healthy).length} / {jobs.length} 正常
           </span>
         </div>
         <div className="jobs">
-          {jobs.map((j) => (
-            <div className="job" key={j.Kind}>
-              <div className="job-title">
-                <h3>{jobNames[j.Kind]}</h3>
-                <span className={`state ${j.State === 'ok' && !j.Truncated ? 'good' : 'warn'}`}>
-                  {j.State === 'ok' && !j.Truncated ? <CheckCircle2 /> : <CircleAlert />}
-                  {j.Truncated ? '结果截断 · ' : ''}
-                  {stateNames[j.State]}
-                </span>
+          {jobs
+            .toSorted((a, b) => Number(healthy(a)) - Number(healthy(b)))
+            .map((j) => (
+              <div className="job" key={j.Kind}>
+                <div className="job-title">
+                  <h3>{jobNames[j.Kind]}</h3>
+                  <span className={`state ${healthy(j) ? 'good' : 'warn'}`}>
+                    {healthy(j) ? <CheckCircle2 /> : <CircleAlert />}
+                    {j.Truncated && j.State === 'ok' ? '结果截断' : stateNames[j.State]}
+                  </span>
+                </div>
+                <div className="job-grid">
+                  <span>
+                    周期<b>{duration(j.Seconds)}</b>
+                  </span>
+                  <span>
+                    上次尝试<b>{date(j.Attempt)}</b>
+                  </span>
+                  <span>
+                    上次成功<b>{date(j.Success)}</b>
+                  </span>
+                  <span>
+                    {j.Kind === 'active' ? '上次连接数' : '记录数'}
+                    <b>{j.Success ? num(j.Kind === 'active' ? j.Active : j.Records) : '—'}</b>
+                  </span>
+                  <span>
+                    首次成功<b>{date(j.First)}</b>
+                  </span>
+                </div>
+                {j.Kind === 'flows' && j.Success > 0 && (
+                  <p className="fine">
+                    连接可见性 {j.Visibility || '未知'} · 列表{j.Truncated ? '已截断' : '未截断'} · 单次上限
+                    1,000 条
+                  </p>
+                )}
+                {j.Message && <p className="warn">{j.Message}</p>}
               </div>
-              <div className="job-grid">
-                <span>
-                  周期<b>{duration(j.Seconds)}</b>
-                </span>
-                <span>
-                  上次尝试<b>{date(j.Attempt)}</b>
-                </span>
-                <span>
-                  上次成功<b>{date(j.Success)}</b>
-                </span>
-                <span>
-                  {j.Kind === 'active' ? '上次连接数' : '记录数'}
-                  <b>{j.Success ? num(j.Kind === 'active' ? j.Active : j.Records) : '—'}</b>
-                </span>
-                <span>
-                  首次成功<b>{date(j.First)}</b>
-                </span>
-              </div>
-              {j.Kind === 'flows' && j.Success > 0 && (
-                <p className="fine">
-                  连接可见性 {j.Visibility || '未知'} · 列表{j.Truncated ? '已截断' : '未截断'} · 单次上限
-                  1,000 条
-                </p>
-              )}
-              {j.Message && <p className="warn">{j.Message}</p>}
-            </div>
-          ))}
+            ))}
         </div>
       </section>
       <section className="card report">
@@ -285,6 +300,7 @@ export function Collection({ jobs, incidents, zone }: { jobs: Job[]; incidents: 
         </div>
         <Table
           titles={['采集任务', '首次失败', '末次失败', '失败次数', '最近原因', '恢复时间']}
+          numeric={[3]}
           empty="暂无采集异常记录"
           rows={incidents.map((event) => [
             jobNames[event.Kind],

@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { ChartNoAxesCombined, Maximize2 } from 'lucide-react'
+import { useCallback, useRef, useState } from 'react'
+import { ChartNoAxesCombined, Maximize2, X } from 'lucide-react'
+import useNarrow from './useNarrow'
 import { date, duration, num, size, type ActivePoint, type Point, type Sample, type Traffic } from './api'
 
 type Key = 'Down' | 'Up'
@@ -51,6 +52,7 @@ export default function Chart({
   compact?: boolean
 }) {
   const [compare, setCompare] = useState(false)
+  const narrow = useNarrow()
   const selectable = compact && r.SelectedTrend !== null
   const sampled = selectable && !compare
   const rows = sampled && r.SelectedTrend ? r.SelectedTrend : r.Trend
@@ -62,10 +64,10 @@ export default function Chart({
   const canZoom = rows.length > 1
   const heading = selectable ? (
     <div className="seg trend-source">
-      <button className={sampled ? 'on' : ''} onClick={() => setCompare(false)}>
+      <button aria-pressed={sampled} className={sampled ? 'on' : ''} onClick={() => setCompare(false)}>
         命中采样
       </button>
-      <button className={!sampled ? 'on' : ''} onClick={() => setCompare(true)}>
+      <button aria-pressed={!sampled} className={!sampled ? 'on' : ''} onClick={() => setCompare(true)}>
         出站计数
       </button>
     </div>
@@ -136,7 +138,7 @@ export default function Chart({
       <div className="footline">
         <span className="flex gap-2 items-center">
           <Maximize2 size={13} />
-          {canZoom ? '点击曲线查看该时段的流量归属' : '当前为最小统计区间'}
+          {canZoom ? (narrow ? '轻触曲线查看读数' : '点击曲线查看该时段的流量归属') : '当前为最小统计区间'}
         </span>
         {peak && (
           <button className="link" onClick={() => zoom(peak)}>
@@ -209,6 +211,15 @@ function TrendPlot<T extends Sample>({
   count?: boolean
 }) {
   const [selectedAt, setSelectedAt] = useState<number | null>(null)
+  const [touched, setTouched] = useState(false)
+  const touchStart = useRef(false)
+  const [plotWidth, setPlotWidth] = useState(0)
+  const measure = useCallback((plot: HTMLDivElement | null) => {
+    if (!plot) return
+    const observer = new ResizeObserver(([entry]) => setPlotWidth(entry.contentRect.width))
+    observer.observe(plot)
+    return () => observer.disconnect()
+  }, [])
   const valid = segments(rows)
   if (!valid.length) {
     return (
@@ -220,12 +231,15 @@ function TrendPlot<T extends Sample>({
   }
   const top = Math.max(1, ...rows.flatMap((p) => series.map((s) => s.value(p))))
   const max = count ? 4 * Math.ceil(ceiling(top / 4)) : ceiling(top)
-  const x = (i: number) => (rows.length === 1 ? 500 : (i / (rows.length - 1)) * 1000)
+  const last = rows.length - 1
+  const x = (i: number) => (last ? ((rows[i].At - rows[0].At) / (rows[last].At - rows[0].At)) * 1000 : 500)
   const y = (i: number, line: Series<T>) => 200 - (line.value(rows[i]) / max) * 197
   const hover = rows.findIndex((p) => p.At === selectedAt)
   const point = rows[hover]
   const pos = point ? x(hover) / 10 : 0
-  const ticks = Math.min(6, rows.length)
+  // Leave room for edge labels and dates on narrower, two-column plots.
+  const spacing = step < 60 ? 80 : step >= 900 && step < 43200 ? 110 : 60
+  const ticks = Math.min(6, rows.length, Math.max(2, Math.floor(plotWidth / spacing) + 1))
   const format = (t: number) =>
     step < 60
       ? date(t, 'hms')
@@ -241,107 +255,146 @@ function TrendPlot<T extends Sample>({
   const incomplete = (p: T) => ('Partial' in p && !!p.Partial) || p.Samples * 5 < p.Until - p.At
   const clearHover = (at: number) => setSelectedAt((current) => (current === at ? null : current))
   return (
-    <div className="plot">
-      {[0, 1, 2, 3, 4].map((i) => {
-        const tick = (max * (4 - i)) / 4
-        return (
-          <div key={i} className="guide" style={{ top: i * 25 + '%' }}>
-            <span>{count ? num(tick) : tick ? size(tick, 1) + '/s' : '0'}</span>
-          </div>
-        )
-      })}
-      <svg className="graph" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-label={label}>
-        <defs>
-          {series.map(({ color }) => (
-            <linearGradient id={color} key={color} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={`var(--${color})`} stopOpacity=".26" />
-              <stop offset="100%" stopColor={`var(--${color})`} stopOpacity=".015" />
-            </linearGradient>
-          ))}
-        </defs>
-        {series.map((s) =>
-          valid.map((ids) => {
-            const line = 'M' + ids.map((i) => `${x(i)},${y(i, s)}`).join(' L')
-            const start = x(ids[0]),
-              end = x(ids[ids.length - 1])
-            return (
-              <g key={s.color + ids[0]}>
-                <path d={line + ` L${end},200 L${start},200 Z`} fill={`url(#${s.color})`} />
-                <path
-                  d={ids.length === 1 ? `M${start - 2},${y(ids[0], s)}h4` : line}
-                  stroke={`var(--${s.color})`}
-                  strokeWidth="2.1"
-                  vectorEffect="non-scaling-stroke"
-                  fill="none"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </g>
-            )
-          }),
-        )}
-      </svg>
-      {rows.map((p, i) => (
-        <button
-          key={p.At}
-          className="hit"
-          type="button"
-          style={{
-            left: (i ? (x(i - 1) + x(i)) / 20 : 0) + '%',
-            right: (i === rows.length - 1 ? 0 : 100 - (x(i) + x(i + 1)) / 20) + '%',
-          }}
-          aria-label={
-            time(p) +
-            ' ' +
-            (p.Samples ? describe(p) + (count && incomplete(p) ? ' 采样不完整' : '') : '缺少采样')
-          }
-          onPointerEnter={(event) => {
-            if (event.pointerType !== 'touch') setSelectedAt(p.At)
-          }}
-          onPointerLeave={(event) => {
-            if (event.pointerType !== 'touch') clearHover(p.At)
-          }}
-          onFocus={() => setSelectedAt(p.At)}
-          onBlur={() => clearHover(p.At)}
-          onClick={(event) => {
-            if (!zoom) {
-              event.currentTarget.focus({ preventScroll: true })
-              setSelectedAt(p.At)
-              return
-            }
-            setSelectedAt(null)
-            zoom(p)
-          }}
-        />
-      ))}
-      {point && (
-        <div className="cross" style={{ left: pos + '%' }}>
-          {point.Samples > 0 &&
-            series.map((s) => (
-              <b key={s.color} style={{ top: y(hover, s) / 2 + '%', background: `var(--${s.color})` }} />
+    <>
+      <div className="plot" ref={measure}>
+        {[0, 1, 2, 3, 4].map((i) => {
+          const tick = (max * (4 - i)) / 4
+          return (
+            <div key={i} className="guide" style={{ top: i * 25 + '%' }}>
+              <span>{count ? num(tick) : tick ? size(tick, 1) + '/s' : '0'}</span>
+            </div>
+          )
+        })}
+        <svg className="graph" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-label={label}>
+          <defs>
+            {series.map(({ color }) => (
+              <linearGradient id={color} key={color} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={`var(--${color})`} stopOpacity=".26" />
+                <stop offset="100%" stopColor={`var(--${color})`} stopOpacity=".015" />
+              </linearGradient>
             ))}
-          <div className={`tip ${pos > 55 ? 'right-tip' : ''}`}>
-            <strong>{time(point)}</strong>
-            {point.Samples ? (
-              <>
-                {series.map((s) => (
-                  <div key={s.color}>
-                    {s.name} <span>{count ? num(s.value(point)) : size(s.value(point)) + '/s'}</span>
-                  </div>
-                ))}
-                {incomplete(point) && <small>采样不完整</small>}
-              </>
-            ) : (
-              <div>缺少采样</div>
-            )}
+          </defs>
+          {series.map((s) =>
+            valid.map((ids) => {
+              const line = 'M' + ids.map((i) => `${x(i)},${y(i, s)}`).join(' L')
+              const start = x(ids[0]),
+                end = x(ids[ids.length - 1])
+              return (
+                <g key={s.color + ids[0]}>
+                  <path d={line + ` L${end},200 L${start},200 Z`} fill={`url(#${s.color})`} />
+                  <path
+                    d={ids.length === 1 ? `M${start - 2},${y(ids[0], s)}h4` : line}
+                    stroke={`var(--${s.color})`}
+                    strokeWidth="2.1"
+                    vectorEffect="non-scaling-stroke"
+                    fill="none"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </g>
+              )
+            }),
+          )}
+        </svg>
+        {rows.map((p, i) => (
+          <button
+            key={p.At}
+            className="hit"
+            type="button"
+            tabIndex={i === Math.max(0, hover) ? 0 : -1}
+            style={{
+              left: (i ? (x(i - 1) + x(i)) / 20 : 0) + '%',
+              right: (i === rows.length - 1 ? 0 : 100 - (x(i) + x(i + 1)) / 20) + '%',
+            }}
+            aria-label={
+              time(p) + ' ' + (p.Samples ? describe(p) + (incomplete(p) ? ' 采样不完整' : '') : '缺少采样')
+            }
+            onPointerDown={(event) => {
+              touchStart.current = event.pointerType === 'touch'
+            }}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== 'touch') {
+                setTouched(false)
+                setSelectedAt(p.At)
+              }
+            }}
+            onPointerLeave={(event) => {
+              if (event.pointerType !== 'touch') clearHover(p.At)
+            }}
+            onFocus={() => setSelectedAt(p.At)}
+            onBlur={(e) => {
+              if (!e.relatedTarget?.closest('.touch-action')) clearHover(p.At)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') clearHover(p.At)
+              if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+              e.preventDefault()
+              const sibling =
+                e.key === 'ArrowLeft'
+                  ? e.currentTarget.previousElementSibling
+                  : e.currentTarget.nextElementSibling
+              if (sibling instanceof HTMLButtonElement) sibling.focus({ preventScroll: true })
+            }}
+            onClick={(event) => {
+              const touch = event.detail > 0 && touchStart.current
+              if (!zoom || touch) {
+                setTouched(touch)
+                event.currentTarget.focus({ preventScroll: true })
+                setSelectedAt(p.At)
+                return
+              }
+              setSelectedAt(null)
+              zoom(p)
+            }}
+          />
+        ))}
+        {point && (
+          <div className="cross" style={{ left: pos + '%' }}>
+            {point.Samples > 0 &&
+              series.map((s) => (
+                <b key={s.color} style={{ top: y(hover, s) / 2 + '%', background: `var(--${s.color})` }} />
+              ))}
+            <div className={`tip ${pos > 55 ? 'right-tip' : ''}`}>
+              <strong>{time(point)}</strong>
+              {point.Samples ? (
+                <>
+                  {series.map((s) => (
+                    <div key={s.color}>
+                      {s.name} <span>{count ? num(s.value(point)) : size(s.value(point)) + '/s'}</span>
+                    </div>
+                  ))}
+                  {incomplete(point) && <small>采样不完整</small>}
+                </>
+              ) : (
+                <div>缺少采样</div>
+              )}
+            </div>
           </div>
+        )}
+        <div className="axis">
+          {Array.from({ length: ticks }, (_, i) => {
+            const index = Math.round((i * last) / Math.max(1, ticks - 1))
+            const at = x(index)
+            if (index && index < last && (Math.min(at, 1000 - at) * plotWidth) / 1000 < spacing - 6)
+              return null
+            return (
+              <span key={index} style={{ left: at / 10 + '%' }}>
+                {format(rows[index].At)}
+              </span>
+            )
+          })}
+        </div>
+      </div>
+      {touched && point && zoom && (
+        <div className="touch-action">
+          <button className="link" onClick={() => zoom(point)}>
+            查看此时段的流量归属
+          </button>
+          <button className="icon" aria-label="关闭读数" onClick={() => setSelectedAt(null)}>
+            <X />
+          </button>
         </div>
       )}
-      <div className="axis">
-        {Array.from({ length: ticks }, (_, i) => (
-          <span key={i}>{format(rows[Math.round((i * (rows.length - 1)) / Math.max(1, ticks - 1))].At)}</span>
-        ))}
-      </div>
-    </div>
+    </>
   )
 }

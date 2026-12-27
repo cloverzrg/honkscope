@@ -1,17 +1,13 @@
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import { useMemo, useState } from 'react'
+import useNarrow from './useNarrow'
 import { ArrowLeftRight, GitFork } from 'lucide-react'
-import { num, size, type Field, type FlowMap, type FlowPath, type Metric } from './api'
+import { num, size, type Term, type FlowMap, type FlowPath, type Metric } from './api'
 
 type Column = 'Device' | 'Out' | 'Target'
 type Node = { name: string; field: Column; total: number; top: number; height: number; color: string }
 type Focus = { field: Column; name: string }
 const titles = { Device: '设备', Out: '出站', Target: '目标' }
 const colors = ['var(--Down)', 'var(--Up)', 'var(--blue)', 'var(--sand)', '#9c86cd', '#50a9ba']
-const narrow = window.matchMedia('(max-width: 760px)')
-function subscribe(change: () => void) {
-  narrow.addEventListener('change', change)
-  return () => narrow.removeEventListener('change', change)
-}
 const nameOf = (name: string) => name || '其他'
 const value = (p: Pick<FlowPath, 'Down' | 'Up'>, metric: Metric) =>
   metric === 'down' ? p.Down : metric === 'up' ? p.Up : p.Down + p.Up
@@ -108,28 +104,31 @@ interface Props {
   outFirst: boolean
   reverse: () => void
   group: boolean
-  pick: (field: Field, name: string) => void
+  pick: (term: Term) => void
 }
 
 export default function FlowDiagram({ data, metric, setMetric, outFirst, reverse, group, pick }: Props) {
   const [focus, setFocus] = useState<Focus | null>(null)
-  const compact = useSyncExternalStore(subscribe, () => narrow.matches)
+  const compact = useNarrow()
   const { columns, links, height, total, fields, width, x, bar } = useMemo(
     () => layout(data, metric, outFirst, compact),
     [data, metric, outFirst, compact],
   )
-  const labelFor = (node: Node) =>
+  const deviceIP = (node: Node) =>
     node.field === 'Device' && Object.hasOwn(data.DeviceIPs, node.name)
       ? data.DeviceIPs[node.name]
-      : nameOf(node.name)
+      : undefined
+  const labelFor = (node: Node) => deviceIP(node) || nameOf(node.name)
   const matches = (n: Node) => n.field === focus?.field && n.name === focus.name
   const active = columns.flat().find(matches)
   const select = (node: Node) => {
     if (node.name)
-      pick(
-        node.field === 'Device' ? 'device' : node.field === 'Out' ? 'out' : group ? 'domain' : 'target',
-        node.name,
-      )
+      pick({
+        field: node.field === 'Device' ? 'device' : node.field === 'Out' ? 'out' : group ? 'domain' : 'target',
+        value: node.name,
+        exclude: false,
+        ip: deviceIP(node),
+      })
   }
   const describe = (amount: number) => size(amount) + ' · ' + ((100 * amount) / total).toFixed(1) + '%'
   const expected = (data.To - data.From) / 5
@@ -168,7 +167,7 @@ export default function FlowDiagram({ data, metric, setMetric, outFirst, reverse
         {active ? (
           <>
             <strong>
-              {titles[active.field]} · {nameOf(active.name)}
+              {titles[active.field]} · {labelFor(active)}
             </strong>
             <span>{describe(active.total)}</span>
             {active.name && (
@@ -202,7 +201,7 @@ export default function FlowDiagram({ data, metric, setMetric, outFirst, reverse
                 opacity={!active ? 0.33 : matches(source) || matches(dest) ? 0.7 : 0.08}
               >
                 <title>
-                  {nameOf(source.name)} → {nameOf(dest.name)} · {describe(amount)}
+                  {labelFor(source)} → {labelFor(dest)} · {describe(amount)}
                 </title>
               </path>
             ))}
@@ -220,7 +219,7 @@ export default function FlowDiagram({ data, metric, setMetric, outFirst, reverse
                     className="flow-node"
                     role="button"
                     tabIndex={0}
-                    aria-label={titles[node.field] + ' ' + nameOf(node.name) + ' ' + describe(node.total)}
+                    aria-label={titles[node.field] + ' ' + labelFor(node) + ' ' + describe(node.total)}
                     onFocus={inspect}
                     onPointerEnter={(e) => {
                       if (e.pointerType === 'mouse') inspect()

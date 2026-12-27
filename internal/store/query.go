@@ -11,11 +11,12 @@ import (
 )
 
 type Query struct {
-	Expand                    string
-	Filters                   Filters
-	From, To                  int64
-	Out, Device, Target, Sort string
-	DevicePage, TargetPage    int
+	Expand                           string
+	Filters                          Filters
+	From, To                         int64
+	Out, Device, Target, Sort        string
+	DevicePage, TargetPage           int
+	DeviceForDomain, DeviceForTarget string
 }
 type Window struct{ From, To, Resolution, Step int64 }
 

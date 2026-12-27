@@ -56,6 +56,17 @@ func sampledPoints(db *gorm.DB, w Window, ids []int64) ([]Point, error) {
 	return rows, err
 }
 
+// Site selection narrows only the device list, after the shared filters.
+func (q Query) deviceMatchesSite(target, display string) bool {
+	if q.DeviceForDomain != "" {
+		if !q.Filters.Group {
+			display = mainDomain(target)
+		}
+		return display == q.DeviceForDomain
+	}
+	return q.DeviceForTarget == "" || target == q.DeviceForTarget
+}
+
 func (r *Traffic) rankings(db *gorm.DB, q Query, f Filters) error {
 	devices, targets := map[string]Row{}, map[string]Row{}
 	ids := []int64{}
@@ -70,7 +81,7 @@ func (r *Traffic) rankings(db *gorm.DB, q Query, f Filters) error {
 		}
 		// Single legacy drilldowns expose peers in the selected dimension.
 		// The multi-select UI gets its alternatives separately from Options.
-		if target && (dev || q.Device != "") {
+		if target && (dev || q.Device != "") && q.deviceMatchesSite(k.Target, name) {
 			devices[k.Device] = Row{Name: k.Device, IP: ip, Values: plus(devices[k.Device].Values, v)}
 		}
 		if dev && (target || q.Target != "") {

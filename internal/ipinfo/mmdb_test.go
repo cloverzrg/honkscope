@@ -19,12 +19,16 @@ func TestFormatLookup(t *testing.T) {
 	for _, tc := range []struct {
 		region, company, city, asn, want string
 	}{
-		{"瑞典", "", "US,California,Los Angeles", "AS54113,FASTLY - Fastly, Inc.", "瑞典 · AS54113,FASTLY - Fastly, Inc.\n纯真 IP：瑞典\nDB-IP：US,California,Los Angeles\nIPtoASN：AS54113,FASTLY - Fastly, Inc."},
+		{"瑞典", "", "US,California,Los Angeles", "AS54113,FASTLY - Fastly, Inc.", "瑞典 · Fastly, Inc.\n纯真 IP：瑞典\nDB-IP：US,California,Los Angeles\nIPtoASN：AS54113,FASTLY - Fastly, Inc."},
 		{"中国–浙江–杭州", "示例公司", "CN,Zhejiang,Hangzhou", "AS123,Example", "中国–浙江–杭州 · 示例公司\n纯真 IP：中国–浙江–杭州 · 示例公司\nDB-IP：CN,Zhejiang,Hangzhou\nIPtoASN：AS123,Example"},
-		{"", "", "US,California", "AS123,Example", "US,California · AS123,Example\nDB-IP：US,California\nIPtoASN：AS123,Example"},
-		{"", "", "", "AS123,Example", " · AS123,Example\nIPtoASN：AS123,Example"},
+		{"", "", "US,California", "AS123,Example", "US,California · Example\n纯真 IP：暂无记录\nDB-IP：US,California\nIPtoASN：AS123,Example"},
+		{"", "", "", "AS123,Example", " · Example\n纯真 IP：暂无记录\nDB-IP：暂无记录\nIPtoASN：AS123,Example"},
 		{"", "", "", "", ""},
-		{"瑞典", "", "", "", "瑞典"},
+		{"瑞典", "", "", "", "瑞典\n纯真 IP：瑞典\nDB-IP：暂无记录\nIPtoASN：暂无记录"},
+		{"美国", "CloudFlare节点", "US,California", "AS13335,CLOUDFLARENET - Cloudflare, Inc.", "美国 · CloudFlare节点\n纯真 IP：美国 · CloudFlare节点\nDB-IP：US,California\nIPtoASN：AS13335,CLOUDFLARENET - Cloudflare, Inc."},
+		{"瑞典", "", "", "AS54113", "瑞典\n纯真 IP：瑞典\nDB-IP：暂无记录\nIPtoASN：AS54113"},
+		{"", "", "", "AS54113", "\n纯真 IP：暂无记录\nDB-IP：暂无记录\nIPtoASN：AS54113"},
+		{"", "", "", "AS1234,Acme - Division", " · Acme - Division\n纯真 IP：暂无记录\nDB-IP：暂无记录\nIPtoASN：AS1234,Acme - Division"},
 	} {
 		if got := formatLookup(tc.region, tc.company, tc.city, tc.asn); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)
@@ -103,8 +107,22 @@ func TestOfflineMMDB(t *testing.T) {
 		if !strings.Contains(got, "DB-IP：") || !strings.Contains(got, "IPtoASN："+want) {
 			t.Fatalf("%s: %q", ip, got)
 		}
+		if ip == "146.75.44.158" || ip == "::ffff:146.75.44.158" {
+			if first, _, _ := strings.Cut(got, "\n"); first != "瑞典 · Fastly, Inc." {
+				t.Fatalf("%s: compact %q", ip, first)
+			}
+		}
 		t.Logf("%s: %s", ip, got)
 	}
+	got := lib.Lookup("162.159.140.229")
+	region, company := lib.current.Load().lookupFields("162.159.140.229")
+	if company == "" || !strings.Contains(company, "CloudFlare节点") {
+		t.Fatalf("unexpected QQWry record: %q %q", region, company)
+	}
+	if first, _, _ := strings.Cut(got, "\n"); first != joinLabel(region, company) {
+		t.Fatalf("QQWry label overwritten: %q", got)
+	}
+	t.Logf("162.159.140.229: %s", got)
 	for _, ip := range []string{"192.168.1.1", "::1", "example.org"} {
 		if got := lib.Lookup(ip); strings.Contains(got, "DB-IP：") || strings.Contains(got, "IPtoASN：") {
 			t.Fatalf("private or domain %s: %q", ip, got)

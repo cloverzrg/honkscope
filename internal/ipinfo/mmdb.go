@@ -114,11 +114,31 @@ func (c *mmdbCatalog) lookup(addr netip.Addr) (city string, asn string) {
 	return
 }
 
-// Keep the original compact label contract. Extra lines are source-specific
-// details: conflicting countries are shown separately, not merged.
+// IPtoASN's organization field often includes an uppercase BGP name followed
+// by " - " and the human-readable organization. Keep only the latter for the
+// compact label, but retain the complete record in the source details.
+func asnOrganization(asn string) string {
+	_, org, ok := strings.Cut(asn, ",")
+	if !ok {
+		return ""
+	}
+	org = strings.TrimSpace(org)
+	if name, company, found := strings.Cut(org, " - "); found && name != "" && strings.TrimSpace(company) != "" {
+		if strings.IndexFunc(name, func(r rune) bool {
+			return !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.')
+		}) == -1 {
+			return strings.TrimSpace(company)
+		}
+	}
+	return org
+}
+
+// Keep the original compact label contract. Each field prefers QQWry; DB-IP
+// fills only absent location and IPtoASN fills only absent organization.
+// The original source records remain independent in the expanded details.
 func formatLookup(region, company, city, asn string) string {
-	if city == "" && asn == "" {
-		return joinLabel(region, company)
+	if region == "" && company == "" && city == "" && asn == "" {
+		return ""
 	}
 	location := region
 	if location == "" {
@@ -126,23 +146,24 @@ func formatLookup(region, company, city, asn string) string {
 	}
 	org := company
 	if org == "" {
-		org = asn
+		org = asnOrganization(asn)
 	}
 	summary := joinLabel(location, org)
-	if region == "" && city == "" && org != "" {
+	if location == "" && org != "" {
 		summary = " · " + org
 	}
-	lines := []string{summary}
-	if qq := joinLabel(region, company); qq != "" {
-		lines = append(lines, "纯真 IP："+qq)
+	source := func(name, value string) string {
+		if value == "" {
+			value = "暂无记录"
+		}
+		return name + "：" + value
 	}
-	if city != "" {
-		lines = append(lines, "DB-IP："+city)
-	}
-	if asn != "" {
-		lines = append(lines, "IPtoASN："+asn)
-	}
-	return strings.Join(lines, "\n")
+	return strings.Join([]string{
+		summary,
+		source("纯真 IP", joinLabel(region, company)),
+		source("DB-IP", city),
+		source("IPtoASN", asn),
+	}, "\n")
 }
 func joinLabel(region, company string) string {
 	if region == "" {

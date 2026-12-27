@@ -32,7 +32,7 @@ export default function IPInfo({ ip, info }: { ip: string; info: string }) {
         className="ip-info"
         popoverTarget={id}
         aria-label={'查看 ' + ip + ' 的 IP 信息'}
-        title={info}
+        title={label}
       >
         <span>{label}</span>
         <Info size={14} />

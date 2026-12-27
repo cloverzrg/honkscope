@@ -216,6 +216,39 @@ test('登录后定位峰值、设备和目标，退出后拒绝查询', async ({
   expect(errors).toEqual([])
 })
 
+test('点击主域名时保留排行和滚动位置，查询失败后可以原地重试', async ({ page }, info) => {
+  if (info.project.name === 'desktop') await page.setViewportSize({ width: 1280, height: 760 })
+  await page.request.post('/api/dashboard/login', { data: { username: 'demo', password: 'demo' } })
+  await page.goto('./#analysis')
+  const rank = page.locator('.rank-target .rank').filter({ hasText: 'example.org' })
+  await rank.scrollIntoViewIfNeeded()
+  const card = await page.locator('.rank-target').elementHandle()
+  const gate = Promise.withResolvers<void>()
+  await page.route('**/api/dashboard/traffic?*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('domain') !== 'example.org')
+      return route.continue()
+    await gate.promise
+    await route.fulfill({ status: 503, json: { error: '稍后再试' } })
+  })
+  try {
+    await rank.click()
+    await expect(page.locator('.content')).toHaveAttribute('aria-busy', 'true')
+    await expect(page.getByText('正在读取数据…')).toHaveCount(0)
+    await expect(rank).toBeInViewport()
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+  } finally {
+    gate.resolve()
+  }
+  await expect(page.getByRole('alert')).toContainText('仍显示上次结果')
+  await expect(rank).toBeInViewport()
+  await page.unrouteAll({ behavior: 'wait' })
+  await page.getByRole('button', { name: '重试' }).click()
+  await expect(rank).toHaveClass(/selected/)
+  await expect(rank).toBeInViewport()
+  expect(await card.evaluate((node) => node.isConnected)).toBe(true)
+  await page.request.post('/api/dashboard/logout')
+})
+
 test('组合条件联动域名、流向和日历，返回后保留条件', async ({ page }, info) => {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -245,7 +278,7 @@ test('组合条件联动域名、流向和日历，返回后保留条件', async
   await expect(page.locator('.rank').filter({ hasText: 'files.example.org' })).toBeVisible()
   await expect(page.locator('.rank').filter({ hasText: 'example.com' })).toHaveCount(0)
   await button('example.org · 返回主域名').click()
-  await page.locator('.rank').filter({ hasText: 'example.org' }).click()
+  await page.locator('.rank-target .rank[title="example.org"]').click()
   await button('出站').click()
   const dialog = page.getByRole('dialog')
   await dialog.locator('.choice').filter({ hasText: 'Direct' }).getByText('排除').click()

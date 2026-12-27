@@ -216,7 +216,7 @@ export function ListCard({
             <span>上传</span>
             {overview && <span>下载占比</span>}
           </div>
-          <div className="list-scroll">
+          <div className="list-scroll" key={page}>
             {rows.slice(0, limit).map((v, i) => {
               const ip = field === 'device' && v.IP !== v.Name ? v.IP : undefined
               return (
@@ -368,7 +368,7 @@ export default function TrafficView({
           </span>
         </div>
       )}
-      {analysis && <Chart r={r} zoom={zoom} compact />}
+      {analysis && <Chart key={r.SelectedTrend === null ? 'all' : 'filtered'} r={r} zoom={zoom} compact />}
       {analysis && <Attribution r={r} filters={filters} />}
       <div className={analysis ? 'ranks three' : 'overview-grid'}>
         {!analysis && <Chart r={r} zoom={zoom} />}

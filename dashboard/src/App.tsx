@@ -236,6 +236,11 @@ function TimePicker({
 
 type Data = {
   key: string
+  page: Page
+  tab: Tab
+  filters: Filters
+  metric: Metric
+  live: boolean
   inspector: Inspector
   status: Status
   traffic?: Traffic
@@ -266,7 +271,7 @@ function useData(
   const [n, refresh] = useState(0)
   const [data, setData] = useState<Data>()
   const [failure, setFailure] = useState<{ key: string; inspector: Inspector; message: string }>()
-  // Keep the site list mounted while only the device panel changes.
+  // Device-only requests have their own loading state in Sites.
   const key = JSON.stringify([page, range, filters, tab, metric])
   useEffect(() => {
     const ctrl = new AbortController()
@@ -288,7 +293,7 @@ function useData(
     async function load() {
       try {
         const status = await get<Status>('status')
-        const result: Data = { status, key, inspector }
+        const result: Data = { status, key, page, tab, filters, metric, live: !fixed, inspector }
         const { from, to } = bounds(range, status.now)
         const params = filterParams(filters)
         if (tab === 'sites') {
@@ -330,11 +335,17 @@ function useData(
       clearTimeout(timer)
     }
   }, [page, range, filters, tab, metric, inspector, key, n, exit])
+  // Keep the current view mounted during a query, with its original labels and units.
+  const view = data?.page === page && data.tab === tab ? data : undefined
   return {
-    view: data?.key === key ? data : undefined,
+    view,
+    stale: !!view && view.key !== key,
     status: data?.status,
     error: failure?.key === key && failure.inspector === inspector ? failure.message : '',
-    reload: () => refresh((i) => i + 1),
+    reload: () => {
+      setFailure(undefined)
+      refresh((i) => i + 1)
+    },
   }
 }
 
@@ -357,7 +368,7 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
   const [domainPage, setDomainPage] = useState('0')
   const [ruleFilters, setRuleFilters] = useState(empty)
   const applied = page === 'rules' ? ruleFilters : page === 'analysis' ? filters : empty
-  const { view, status, error, reload } = useData(
+  const { view, stale, status, error, reload } = useData(
     page,
     range,
     applied,
@@ -418,6 +429,7 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
     else changeFilters({ ...filters, terms: toggleTerm(filters.terms, term) })
   }
   const expandSite = (expand: string) => {
+    if (!filters.group) return
     if (expand) setDomainPage(filters.targetPage)
     setFilters({ ...filters, expand, targetPage: expand ? '0' : domainPage })
     inspect(expand ? { site: { field: 'domain', value: expand }, page: 0 } : initialInspector)
@@ -579,9 +591,15 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
             </button>
           </div>
         </header>
-        <div className="content">
+        {stale && !error && (
+          <div className="query-status card" role="status">
+            正在更新…
+          </div>
+        )}
+        <div className="content" aria-busy={stale && !error}>
           {error && (
-            <p className="notice warn" role="alert">
+            <p className={stale ? 'query-status notice warn' : 'notice warn'} role="alert">
+              {stale && '仍显示上次结果。'}
               {error}
               <button className="link" onClick={reload}>
                 重试
@@ -619,11 +637,11 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
           {view?.paths && (
             <FlowDiagram
               data={view.paths}
-              metric={metric}
+              metric={view.metric}
               setMetric={setMetric}
               outFirst={outFirst}
               reverse={() => setOutFirst(!outFirst)}
-              group={filters.group}
+              group={view.filters.group}
               pick={focusNode}
             />
           )}
@@ -634,8 +652,9 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
               <Sites
                 r={view.traffic}
                 filters={filters}
+                displayed={view.filters}
                 inspector={inspector}
-                pending={view.inspector !== inspector}
+                pending={view.inspector !== inspector && (!stale || view.inspector.site !== inspector.site)}
                 error={error}
                 retry={reload}
                 inspect={inspect}
@@ -652,8 +671,8 @@ function Dashboard({ user, exit }: { user: Session; exit: () => void }) {
                 r={view.traffic}
                 jobs={jobs}
                 analysis={page === 'analysis'}
-                filters={applied}
-                live={live}
+                filters={view.filters}
+                live={view.live}
                 pick={pick}
                 expand={expandSite}
                 paginate={(k, n) => setFilters({ ...filters, [k + 'Page']: String(n) })}

@@ -254,6 +254,28 @@ nav a:hover,
   color: var(--muted);
   background: var(--hover);
 }
+.query-status {
+  position: fixed;
+  z-index: 10;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  box-shadow: 0 4px 18px #0001;
+}
+.query-status[role='status'] {
+  pointer-events: none;
+  padding: 7px 14px;
+  color: var(--muted);
+  font-size: 13px;
+  animation: show-update 0s 250ms backwards;
+}
+@keyframes show-update {
+  from {
+    opacity: 0;
+  }
+}
 aside {
   position: fixed;
   inset: 0 auto 0 0;

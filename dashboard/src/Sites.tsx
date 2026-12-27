@@ -31,6 +31,7 @@ import useNarrow from './useNarrow'
 type Props = {
   r: Traffic
   filters: Filters
+  displayed: Filters
   inspector: Inspector
   pending: boolean
   error: string
@@ -118,6 +119,7 @@ function siteType(name: string) {
 export default function Sites({
   r,
   filters,
+  displayed,
   inspector,
   pending,
   error,
@@ -130,8 +132,8 @@ export default function Sites({
 }: Props) {
   const narrow = useNarrow()
   const { site } = inspector
-  const grouped = filters.group && !filters.expand
-  const down = filters.sort === 'down'
+  const grouped = displayed.group && !displayed.expand
+  const down = displayed.sort === 'down'
   const metric = down ? 'Down' : 'Up'
   const denominator = r.Selected[metric]
   const coverage = r.FlowStats
@@ -173,7 +175,7 @@ export default function Sites({
         </div>
       }
       placeholder={pending ? error || '正在读取设备…' : sampled ? '未采样到相关设备' : empty}
-      filters={filters}
+      filters={displayed}
       pick={pick}
       paginate={(_, page) => inspect({ site, page })}
     />
@@ -187,7 +189,7 @@ export default function Sites({
             ['下载流量', size(r.Selected.Down), ArrowDownLeft, 'Down'],
             ['上传流量', size(r.Selected.Up), ArrowUpRight, 'Up'],
             [
-              filters.expand ? '域内目标数' : grouped ? '站点数' : '目标数',
+              displayed.expand ? '域内目标数' : grouped ? '站点数' : '目标数',
               num(r.TargetCount),
               Globe2,
               'blue',
@@ -220,10 +222,10 @@ export default function Sites({
       <div className="site-layout">
         <section className="card site-list">
           <div className="heading">
-            {filters.expand ? (
+            {displayed.expand ? (
               <button className="link back-domain" onClick={() => expand('')}>
                 <ArrowLeft size={15} />
-                <span>{filters.expand} · 返回主域名</span>
+                <span>{displayed.expand} · 返回主域名</span>
               </button>
             ) : (
               <h2>
@@ -236,16 +238,16 @@ export default function Sites({
           {!r.Targets.length ? (
             <div className="blank">{empty}</div>
           ) : (
-            <div className="site-scroll">
+            <div className="site-scroll" key={r.TargetPage}>
               <table>
                 <thead>
                   <tr>
                     <th>{grouped ? '主域名或 IP' : '域名或 IP'}</th>
                     {(['down', 'up'] as const).map((sort) => (
-                      <th scope="col" key={sort} aria-sort={filters.sort === sort ? 'descending' : undefined}>
+                      <th scope="col" key={sort} aria-sort={displayed.sort === sort ? 'descending' : undefined}>
                         <button onClick={() => change({ ...filters, sort })}>
                           {sort === 'down' ? '下载' : '上传'}
-                          {filters.sort === sort && ' ↓'}
+                          {displayed.sort === sort && ' ↓'}
                         </button>
                       </th>
                     ))}
